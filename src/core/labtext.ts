@@ -152,3 +152,33 @@ function consumeNormalized(s: string, normLen: number): string {
   while (i <= s.length && normUnit(s.slice(0, i)).length < normLen) i++;
   return s.slice(i);
 }
+
+/** Eingabe eines Werts: „4,2“, „<0,5“, „negativ“. */
+export function parseValueText(s: string): { value?: number; qualifier?: '<' | '>'; text?: string } | null {
+  const t = s.trim();
+  if (!t) return null;
+  const m = new RegExp(String.raw`^([<>≤≥])?\s*(\d+(?:[.,]\d+)?)$`).exec(t);
+  if (m) return { value: toNum(m[2]), qualifier: m[1] === '<' || m[1] === '≤' ? '<' : m[1] === '>' || m[1] === '≥' ? '>' : undefined };
+  return { text: t };
+}
+
+/** Referenzbereich: „13,5 – 17,5“, „< 200“, „> 40“, „bis 5“. */
+export function parseRefText(s: string): { refLow?: number; refHigh?: number } | null {
+  const t = s.trim();
+  if (!t) return {};
+  let m = new RegExp(String.raw`^(${NUM})\s*(?:-|–|—|bis)\s*(${NUM})$`).exec(t);
+  if (m) { const lo = toNum(m[1]), hi = toNum(m[2]); return lo <= hi ? { refLow: lo, refHigh: hi } : null; }
+  m = new RegExp(String.raw`^(?:<|≤|unter|bis)\s*(${NUM})$`, 'i').exec(t);
+  if (m) return { refHigh: toNum(m[1]) };
+  m = new RegExp(String.raw`^(?:>|≥|über)\s*(${NUM})$`, 'i').exec(t);
+  if (m) return { refLow: toNum(m[1]) };
+  return null;
+}
+
+export function refText(m: { refLow?: number; refHigh?: number }): string {
+  const f = (n: number) => String(n).replace('.', ',');
+  if (m.refLow !== undefined && m.refHigh !== undefined) return `${f(m.refLow)} – ${f(m.refHigh)}`;
+  if (m.refHigh !== undefined) return `< ${f(m.refHigh)}`;
+  if (m.refLow !== undefined) return `> ${f(m.refLow)}`;
+  return '';
+}

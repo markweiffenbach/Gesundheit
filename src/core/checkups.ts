@@ -60,24 +60,29 @@ export function checkupStatus(person: Person, all: Checkup[], today: ISODate): C
     }
     if (t.id === 'stuhltest') {
       const colo = mine.filter((c) => c.typeId === 'darm').pop();
-      if (colo && daysBetween(colo.date, today) < 365.25 * 10) {
-        out.push({ type: t, level: 'ok', title: 'Nicht nötig', detail: `Darmspiegelung am ${formatDE(colo.date)} – ein Stuhltest ist bis ${formatMonth(addYears(colo.date, 10))} nicht erforderlich.`, entries, applicable: false });
+      const coloNext = colo ? colo.nextDue ?? addYears(colo.date, 10) : null;
+      if (colo && coloNext && daysBetween(today, coloNext) > 0) {
+        out.push({ type: t, level: 'ok', title: 'Nicht nötig', detail: `Darmspiegelung am ${formatDE(colo.date)} – ein Stuhltest ist bis ${formatMonth(coloNext)} nicht erforderlich.`, entries, applicable: false });
         continue;
       }
+    }
+    if (!last && t.id === 'stuhltest') {
+      out.push({ type: t, level: 'info', title: 'Alternative zur Darmspiegelung', detail: t.about, entries, applicable: false });
+      continue;
     }
     if (!last) {
       out.push({ type: t, level: t.optional ? 'info' : 'open', title: age === null ? 'Noch nicht erfasst' : 'Noch nicht erfasst', detail: t.about + (age === null ? ' (Geburtsdatum fehlt.)' : ''), entries, applicable: true });
       continue;
     }
-    if (t.intervalYears === 0) {
+    if (t.intervalYears === 0 && !last.nextDue) {
       out.push({ type: t, level: 'ok', title: `Erledigt (${formatDE(last.date)})`, detail: 'Einmalige Untersuchung.', entries, applicable: true });
       continue;
     }
-    const next = addYears(last.date, t.intervalYears);
+    const next = last.nextDue ?? addYears(last.date, t.intervalYears);
     const d = daysBetween(today, next);
     const level: VaxLevel = d <= 0 ? (t.optional ? 'info' : 'due') : d <= 60 ? 'soon' : 'ok';
     out.push({ type: t, level, title: d <= 0 ? `Wieder fällig seit ${formatMonth(next)}` : `Nächster Termin ab ${formatMonth(next)}`,
-      detail: `Zuletzt am ${formatDE(last.date)}. ${t.intervalYears === 1 ? 'Jährlich.' : `Alle ${t.intervalYears} Jahre.`}`, nextDue: next, entries, applicable: true });
+      detail: `Zuletzt am ${formatDE(last.date)}. ${last.nextDue ? 'Termin laut ärztlicher Empfehlung.' : t.intervalYears === 1 ? 'Jährlich.' : `Alle ${t.intervalYears} Jahre.`}`, nextDue: next, entries, applicable: true });
   }
   // Freie Untersuchungen
   const free = new Map<string, Checkup[]>();

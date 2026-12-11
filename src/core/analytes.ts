@@ -361,7 +361,7 @@ export function evaluate(m: Measurement, person: Pick<Person, 'sex'> | undefined
     return { level: g.level, label: g.label, value, unit, range: gradeRange(grades), rangeSource: 'richtwert', direction, converted };
   }
 
-  if (!range) return { level: 'info', label: a ? 'kein Referenzbereich' : 'eigener Wert', value, unit, range: null, rangeSource: null, direction: null, converted };
+  if (!range) return { level: 'info', label: a?.vital ? 'Messwert' : a ? 'kein Referenzbereich' : 'eigener Wert', value, unit, range: null, rangeSource: null, direction: null, converted };
 
   const [lo, hi] = range;
   if (hi !== null && value > hi && q !== '<') return { level: deviationLevel(value, hi, lo, 'high'), label: deviationLabel(value, hi, lo, 'high'), value, unit, range, rangeSource, direction: 'high', converted };
@@ -413,9 +413,12 @@ export function formatValue(v: number, decimals: number): string {
 export function formatRange(r: Range | null, decimals: number): string {
   if (!r) return '';
   const [lo, hi] = r;
-  if (lo !== null && hi !== null) return `${formatValue(lo, decimals)} – ${formatValue(hi, decimals)}`;
-  if (hi !== null) return `unter ${formatValue(hi, decimals)}`;
-  if (lo !== null) return `über ${formatValue(lo, decimals)}`;
+  // Nachkommastellen nur zeigen, wenn eine Grenze sie braucht (z. B. „4,0 – 6,0“, aber „20 – 100“)
+  const d = [lo, hi].some((v) => v !== null && Math.abs(v - Math.round(v)) > 1e-9) ? decimals : 0;
+  const f = (v: number) => new Intl.NumberFormat('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
+  if (lo !== null && hi !== null) return `${f(lo)} – ${f(hi)}`;
+  if (hi !== null) return `unter ${f(hi)}`;
+  if (lo !== null) return `über ${f(lo)}`;
   return '';
 }
 

@@ -59,6 +59,8 @@ export interface Checkup extends Rec {
   typeId: string;
   name?: string;
   result?: string;
+  /** Nächster Termin laut Ärztin/Arzt (überschreibt den Standardabstand, z. B. Kontrolle nach Polypen). */
+  nextDue?: ISODate;
   note?: string;
 }
 
