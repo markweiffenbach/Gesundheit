@@ -1,0 +1,17 @@
+{
+  "name": "gesundheit-web",
+  "version": "1.0.0",
+  "description": "Gesundheitsdaten (Impfungen, Blutwerte, Vorsorge) als Web-App (PWA) – alles bleibt verschlüsselt auf dem Gerät",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p .",
+    "test": "esbuild tests/core.test.ts --bundle --platform=node --format=esm --outfile=.test.mjs --log-level=warning && node .test.mjs"
+  },
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  },
+  "private": true
+}

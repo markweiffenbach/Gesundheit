@@ -1,0 +1,180 @@
+// Tests des Rechenkerns – ausschließlich mit erfundenen Daten.
+import assert from 'node:assert/strict';
+import { evaluate, toMain, analyte } from '../src/core/analytes';
+import { addMonths, ageOn, parseDateDE } from '../src/core/dates';
+import { parseLabText } from '../src/core/labtext';
+import { HealthData, Person, Vaccination, emptyData } from '../src/core/model';
+import { mergeData } from '../src/core/merge';
+import { decryptExchange, encryptExchange } from '../src/core/exchange';
+import { vaccinationStatus } from '../src/core/vaccines';
+import { checkupStatus } from '../src/core/checkups';
+import { todosOf } from '../src/core/summary';
+
+const tests: [string, () => void | Promise<void>][] = [];
+const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
+
+const TODAY = '2026-12-11';
+const person = (o: Partial<Person> = {}): Person => ({ id: 'p1', updatedAt: 1, name: 'Testperson', birthDate: '1962-05-20', sex: 'm', ...o });
+let n = 0;
+const vax = (date: string, productId: string, components: string[], o: Partial<Vaccination> = {}): Vaccination => ({ id: 'v' + ++n, updatedAt: 1, personId: 'p1', date, productId, components, ...o });
+const statusOf = (p: Person, list: Vaccination[], id: string) => vaccinationStatus(p, list, TODAY).find((s) => s.disease.id === id)!;
+
+test('Datumsrechnung', () => {
+  assert.equal(addMonths('2026-01-31', 1), '2026-02-28');
+  assert.equal(addMonths('2026-11-15', 14), '2028-01-15');
+  assert.equal(ageOn('1962-12-12', TODAY), 63);
+  assert.equal(ageOn('1962-12-11', TODAY), 64);
+  assert.equal(parseDateDE('3.4.25', TODAY), '2025-04-03');
+  assert.equal(parseDateDE('31.02.2025'), null);
+});
+
+test('Tetanus: fällig, bald, aktuell', () => {
+  const p = person();
+  assert.equal(statusOf(p, [vax('2015-06-01', 'td', ['tetanus', 'diphtherie'])], 'tetanus').level, 'due');
+  assert.equal(statusOf(p, [vax('2017-01-15', 'td', ['tetanus', 'diphtherie'])], 'tetanus').level, 'soon');
+  assert.equal(statusOf(p, [vax('2020-01-15', 'tdap', ['tetanus', 'diphtherie', 'pertussis'])], 'tetanus').level, 'ok');
+  assert.equal(statusOf(p, [], 'tetanus').level, 'open');
+});
+
+test('Keuchhusten: Erwachsenen-Impfung zählt, sonst mit nächster Td', () => {
+  const p = person();
+  assert.equal(statusOf(p, [vax('2020-01-15', 'tdap', ['tetanus', 'diphtherie', 'pertussis'])], 'pertussis').level, 'ok');
+  assert.equal(statusOf(p, [vax('2020-01-15', 'td', ['tetanus', 'diphtherie'])], 'pertussis').level, 'later');
+  assert.equal(statusOf(p, [vax('2014-01-15', 'td', ['tetanus', 'diphtherie'])], 'pertussis').level, 'due');
+});
+
+test('Grippe: Saison und Alter', () => {
+  const p = person();
+  assert.equal(statusOf(p, [vax('2026-10-20', 'flu', ['influenza'])], 'influenza').level, 'ok');
+  assert.equal(statusOf(p, [vax('2025-10-20', 'flu', ['influenza'])], 'influenza').level, 'due');
+  assert.equal(statusOf(person({ birthDate: '1980-01-01' }), [], 'influenza').level, 'info');
+  assert.equal(statusOf(person({ birthDate: '1980-01-01', indications: ['chronisch'] }), [], 'influenza').level, 'due');
+});
+
+test('Gürtelrose: zwei Dosen, Abstand 2–6 Monate', () => {
+  const p = person();
+  assert.equal(statusOf(p, [], 'zoster').level, 'due');
+  const one = statusOf(p, [vax('2026-11-01', 'zoster', ['zoster'])], 'zoster');
+  assert.equal(one.level, 'soon');
+  assert.equal(one.nextDue, '2027-01-01');
+  assert.equal(statusOf(p, [vax('2026-01-01', 'zoster', ['zoster']), vax('2026-04-01', 'zoster', ['zoster'])], 'zoster').level, 'ok');
+  assert.equal(statusOf(p, [vax('2015-01-01', 'zoster-live', ['zoster'])], 'zoster').level, 'due');
+  assert.equal(statusOf(person({ birthDate: '1975-01-01' }), [], 'zoster').level, 'info');
+});
+
+test('Pneumokokken: PCV20 ab 60, PPSV23 + 6 Jahre', () => {
+  assert.equal(statusOf(person(), [vax('2024-01-01', 'pcv', ['pneumokokken'])], 'pneumokokken').level, 'ok');
+  assert.equal(statusOf(person(), [vax('2023-01-01', 'ppsv23', ['pneumokokken'])], 'pneumokokken').level, 'later');
+  assert.equal(statusOf(person(), [], 'pneumokokken').level, 'due');
+});
+
+test('Masern: vor 1971 geboren gilt als immun', () => {
+  assert.equal(statusOf(person({ birthDate: '1965-01-01' }), [], 'masern').level, 'info');
+  assert.equal(statusOf(person({ birthDate: '1975-01-01' }), [], 'masern').level, 'open');
+  assert.equal(statusOf(person({ birthDate: '1975-01-01' }), [vax('2019-03-01', 'mmr', ['masern'])], 'masern').level, 'ok');
+});
+
+test('FSME: Grundimmunisierung und Auffrischung ab 60 alle 3 Jahre', () => {
+  const p = person({ indications: ['fsme'] });
+  const base = [vax('2015-01-10', 'fsme', ['fsme']), vax('2015-02-20', 'fsme', ['fsme']), vax('2015-10-01', 'fsme', ['fsme']), vax('2018-10-01', 'fsme', ['fsme'])];
+  assert.equal(statusOf(p, base, 'fsme').level, 'due');
+  const s = statusOf(p, [...base, vax('2025-04-01', 'fsme', ['fsme'])], 'fsme');
+  assert.equal(s.level, 'ok');
+  assert.equal(s.nextDue, '2028-04-01');
+});
+
+test('Laborwerte: Bewertung mit Richtwert, Befund-Referenz und Einheiten', () => {
+  const m = person(), w = person({ sex: 'w' });
+  const base = { id: 'x', updatedAt: 1, personId: 'p1', date: TODAY };
+  assert.equal(evaluate({ ...base, analyteId: 'hb', value: 12.8, unit: 'g/dl' }, w).level, 'ok');
+  assert.equal(evaluate({ ...base, analyteId: 'hb', value: 12.8, unit: 'g/dl' }, m).direction, 'low');
+  // mmol/l → g/dl
+  const hb = evaluate({ ...base, analyteId: 'hb', value: 9.0, unit: 'mmol/l' }, m);
+  assert.ok(hb.converted && Math.abs(hb.value! - 14.5) < 0.01);
+  // Befund-Referenz hat Vorrang
+  assert.equal(evaluate({ ...base, analyteId: 'tsh', value: 4.1, unit: 'mU/l', refLow: 0.27, refHigh: 4.2 }, m).level, 'ok');
+  assert.equal(evaluate({ ...base, analyteId: 'tsh', value: 4.1, unit: 'mU/l' }, m).label, 'leicht erhöht');
+  // Stufen
+  assert.equal(evaluate({ ...base, analyteId: 'hba1c', value: 5.9, unit: '%' }, m).label, 'Vorstufe (Prädiabetes)');
+  assert.equal(evaluate({ ...base, analyteId: 'hba1c', value: 41, unit: 'mmol/mol' }, m).level, 'warn');
+  assert.equal(evaluate({ ...base, analyteId: 'bp_sys', value: 128, unit: 'mmHg' }, m).label, 'normal');
+  assert.equal(evaluate({ ...base, analyteId: 'crp', value: 0.5, qualifier: '<', unit: 'mg/l' }, m).level, 'ok');
+  assert.ok(Math.abs(toMain(analyte('glucose')!, 5.5, 'mmol/l')! - 99.1) < 0.1);
+  // HDL niedrig
+  assert.equal(evaluate({ ...base, analyteId: 'hdl', value: 45, unit: 'mg/dl' }, w).direction, 'low');
+});
+
+test('Text-Erkennung (Live Text)', () => {
+  const text = `Labor Musterstadt   Befund vom 14.05.2026
+Hämoglobin 14,9 g/dl 13,5 - 17,5
+HbA1c (IFCC) 39 mmol/mol 20 - 42
+Cholesterin gesamt 231 mg/dl < 200 H
+LDL-Cholesterin 152 mg/dl
+HDL-Cholesterin 52 mg/dl > 40
+GPT (ALT) 34 U/l < 50
+Gamma-GT 61 U/l <60 H
+eGFR (CKD-EPI) 81 ml/min/1,73m²
+TSH basal 2,41 mU/l 0,27-4,20
+Vitamin D3 (25-OH) 48 nmol/l
+CRP <0,5 mg/l < 5,0
+Leukozyten 6,2 /nl 4,0-10,0
+Kalium
+4,4 mmol/l 3,5 - 5,1`;
+  const r = parseLabText(text, TODAY);
+  assert.equal(r.date, '2026-05-14');
+  const get = (id: string) => r.values.find((v) => v.analyteId === id);
+  assert.deepEqual([get('hb')!.value, get('hb')!.unit, get('hb')!.refLow, get('hb')!.refHigh], [14.9, 'g/dl', 13.5, 17.5]);
+  assert.deepEqual([get('hba1c')!.value, get('hba1c')!.unit], [39, 'mmol/mol']);
+  assert.equal(get('chol')!.refHigh, 200);
+  assert.equal(get('ldl')!.value, 152);
+  assert.equal(get('hdl')!.refLow, 40);
+  assert.equal(get('gpt')!.value, 34);
+  assert.equal(get('ggt')!.refHigh, 60);
+  assert.equal(get('egfr')!.value, 81);
+  assert.deepEqual([get('tsh')!.value, get('tsh')!.refLow, get('tsh')!.refHigh], [2.41, 0.27, 4.2]);
+  assert.deepEqual([get('vitd')!.value, get('vitd')!.unit], [48, 'nmol/l']);
+  assert.deepEqual([get('crp')!.value, get('crp')!.qualifier], [0.5, '<']);
+  assert.deepEqual([get('leuko')!.value, get('leuko')!.unit], [6.2, 'Tsd/µl']);
+  assert.equal(get('k')!.value, 4.4);
+  assert.equal(r.values.length, 13);
+});
+
+test('Zusammenführen: neuere Änderung gewinnt, Löschungen kommen an', () => {
+  const a: HealthData = { ...emptyData(), persons: [person({ updatedAt: 5 })], vaccinations: [vax('2020-01-01', 'flu', ['influenza'], { id: 'shared', updatedAt: 10 })] };
+  const b: HealthData = { ...emptyData(), persons: [person({ name: 'Neu', updatedAt: 9 })],
+    vaccinations: [vax('2020-01-01', 'flu', ['influenza'], { id: 'shared', updatedAt: 20, deleted: true }), vax('2021-01-01', 'covid', ['covid'], { id: 'new', updatedAt: 3 })] };
+  const { data, stats } = mergeData(a, b);
+  assert.equal(data.persons[0].name, 'Neu');
+  assert.equal(data.vaccinations.find((v) => v.id === 'shared')!.deleted, true);
+  assert.deepEqual(stats, { added: 1, updated: 1, deleted: 1, unchanged: 0 });
+  assert.equal(mergeData(data, a).stats.updated, 0);
+});
+
+test('Austauschdatei: verschlüsselt, nur mit Passwort lesbar', async () => {
+  const d: HealthData = { ...emptyData(), persons: [person()] };
+  const file = await encryptExchange(d, 'geheimes Passwort');
+  assert.ok(!file.includes('Testperson'));
+  assert.deepEqual(await decryptExchange(file, 'geheimes Passwort'), d);
+  await assert.rejects(decryptExchange(file, 'falsch'), /Falsches/);
+});
+
+test('Vorsorge und offene Punkte', () => {
+  const p = person();
+  const cs = checkupStatus(p, [{ id: 'c1', updatedAt: 1, personId: 'p1', date: '2020-03-01', typeId: 'darm' }], TODAY);
+  assert.equal(cs.find((c) => c.type.id === 'darm')!.level, 'ok');
+  assert.equal(cs.find((c) => c.type.id === 'stuhltest')!.level, 'ok');
+  assert.equal(cs.find((c) => c.type.id === 'haut')!.level, 'open');
+  assert.ok(!cs.some((c) => c.type.id === 'mammo'));
+  const data: HealthData = { ...emptyData(), persons: [p], measurements: [{ id: 'm1', updatedAt: 1, personId: 'p1', date: '2026-05-14', analyteId: 'ldl', value: 165, unit: 'mg/dl' }] };
+  const todos = todosOf(p, data, TODAY);
+  assert.ok(todos.some((t) => t.kind === 'wert' && t.ref === 'ldl'));
+  assert.ok(todos.some((t) => t.kind === 'impfung' && t.ref === 'zoster'));
+});
+
+let failed = 0;
+for (const [name, fn] of tests) {
+  try { await fn(); console.log('✓ ' + name); }
+  catch (e) { failed++; console.log('✗ ' + name); console.log(e); }
+}
+console.log(failed ? `${failed} Test(s) fehlgeschlagen` : `Alle ${tests.length} Tests bestanden`);
+process.exit(failed ? 1 : 0);
