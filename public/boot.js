@@ -28,7 +28,7 @@
       var jobs = [];
       if (navigator.serviceWorker && navigator.serviceWorker.getRegistrations) {
         jobs.push(navigator.serviceWorker.getRegistrations().then(function (rs) {
-          return Promise.all(rs.filter(function (r) { return r.scope.indexOf('/gesundheit/') >= 0; }).map(function (r) { return r.unregister(); }));
+          return Promise.all(rs.filter(function (r) { return r.scope === new URL('./', location.href).href; }).map(function (r) { return r.unregister(); }));
         }));
       }
       if (window.caches) jobs.push(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k.indexOf('gesundheit-') === 0; }).map(function (k) { return caches.delete(k); })); }));

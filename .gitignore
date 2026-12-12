@@ -1,0 +1,20 @@
+# ---------------------------------------------------------------
+# DATENSCHUTZ: Niemals persönliche Gesundheitsdaten ins Repository!
+# Alle Daten werden nur auf dem iPhone erfasst bzw. importiert.
+# ---------------------------------------------------------------
+*.xlsx
+*.xlsm
+*.xls
+*.csv
+*.numbers
+*.ods
+# Ausnahme: Testdatei mit frei erfundenen Daten für den Excel-Import
+!tests/fixtures/beispiel.xlsx
+# Austauschdateien enthalten (verschlüsselte) Gesundheitsdaten
+gesundheit-*.json
+*.gesundheit
+
+node_modules/
+dist/
+.test.mjs
+.DS_Store
