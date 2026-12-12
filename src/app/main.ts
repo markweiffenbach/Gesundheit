@@ -198,24 +198,60 @@ function lock() {
 
 // Beim Verlassen der App sofort sperren; Sichtschutz für den App-Umschalter.
 // Ausnahme: Dateiauswahl und Teilen-Menü (AirDrop) gelten nicht als Verlassen.
+// Der Sichtschutz wird bei jedem Zeichen von Sichtbarkeit wieder entfernt – iOS meldet beim Öffnen eines Links
+// aus einer anderen App nicht immer zuverlässig „sichtbar“, sonst bliebe die Seite leer.
+const unshield = () => { if (document.visibilityState !== 'hidden') document.body.classList.remove('shielded'); };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') {
     document.body.classList.add('shielded');
     if (!isExternalUIOpen()) lock();
-  } else document.body.classList.remove('shielded');
+  } else unshield();
 });
 window.addEventListener('pagehide', () => { document.body.classList.add('shielded'); lock(); });
-window.addEventListener('pageshow', () => document.body.classList.remove('shielded'));
+window.addEventListener('pageshow', unshield);
+window.addEventListener('focus', unshield);
+document.addEventListener('pointerdown', unshield, true);
+setInterval(unshield, 1000);
 
 // ---------- Start ----------
 
+function withTimeout<T>(p: Promise<T>, ms: number, text: string): Promise<T> {
+  return Promise.race([p, new Promise<T>((_, reject) => setTimeout(() => reject(new Error(text)), ms))]);
+}
+
+function startError(e: unknown) {
+  (window as unknown as { __appStarted?: boolean }).__appStarted = true;
+  root.replaceChildren(h('div', { class: 'lock-screen' },
+    h('div', { class: 'lock-hero' }, icon('alert', 'icon hero')),
+    h('h1', null, 'Start fehlgeschlagen'),
+    h('p', { class: 'sub center' }, message(e)),
+    h('p', { class: 'caption center' }, navigator.userAgent),
+    h('div', { class: 'grow' }),
+    h('button', { class: 'primary', onclick: () => location.reload() }, 'Neu laden'),
+    h('button', { class: 'secondary', onclick: resetProgramFiles }, 'Programmdateien neu laden'),
+    h('p', { class: 'caption center' }, '„Programmdateien neu laden“ löscht nur den Offline-Zwischenspeicher der App, nicht eure Gesundheitsdaten.')));
+}
+
+async function resetProgramFiles() {
+  try {
+    for (const r of await navigator.serviceWorker?.getRegistrations?.() ?? []) if (new URL(r.scope).pathname === new URL('./', location.href).pathname) await r.unregister();
+    for (const k of await caches.keys()) if (k.startsWith('gesundheit-')) await caches.delete(k);
+  } finally { location.reload(); }
+}
+
 async function boot() {
+  unshield();
   render();
-  if ('serviceWorker' in navigator) {
-    try { await navigator.serviceWorker.register('./sw.js', { scope: './' }); } catch { /* ohne Offline-Cache weiter */ }
+  // Offline-Zwischenspeicher im Hintergrund einrichten – der Start wartet nicht darauf
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* ohne Offline-Cache weiter */ });
+  try {
+    const setUp = await withTimeout(store.vault.isSetUp(), 8000, 'Der Gerätespeicher (IndexedDB) antwortet nicht. Bitte die App schließen und neu öffnen; im privaten Surfen ist die App nicht nutzbar.');
+    screen = setUp ? 'locked' : 'setup';
+    (window as unknown as { __appStarted?: boolean }).__appStarted = true;
+    render(true);
+  } catch (e) {
+    startError(e);
   }
-  screen = (await store.vault.isSetUp()) ? 'locked' : 'setup';
-  render(true);
 }
 
 void boot();
