@@ -70,7 +70,16 @@ export function trendChart(points: Measurement[], person: Person, decimals: numb
   // Zeitachse: erstes und letztes Datum, dazwischen Jahre
   const ticks: number[] = [tmin, tmax];
   const y0 = new Date(tmin).getUTCFullYear(), y1 = new Date(tmax).getUTCFullYear();
-  if (y1 - y0 >= 2) for (let yy = y0 + 1; yy <= y1; yy++) { const t = Date.UTC(yy, 0, 1); if (x(t) - x(tmin) > 40 && x(tmax) - x(t) > 40) ticks.push(t); }
+  // Jahreszahlen: nur so viele, dass sie sich nicht überlappen (mind. ~36 px Abstand, bei langen Verläufen z. B. alle 5 Jahre)
+  if (y1 - y0 >= 2) {
+    const perYear = (x(Date.UTC(y1, 0, 1)) - x(Date.UTC(y0, 0, 1))) / Math.max(1, y1 - y0);
+    const step = [1, 2, 5, 10, 20].find((s) => s * perYear >= 36) ?? 50;
+    let last = x(tmin);
+    for (let yy = Math.ceil((y0 + 1) / step) * step; yy <= y1; yy += step) {
+      const t = Date.UTC(yy, 0, 1);
+      if (x(t) - last >= (ticks.length === 2 ? 48 : 36) && x(tmax) - x(t) > 48) { ticks.push(t); last = x(t); }
+    }
+  }
   for (const t of ticks) {
     const d = new Date(t);
     const lbl = svg('text', { x: x(t), y: H - 8, 'text-anchor': t === tmin ? 'start' : t === tmax ? 'end' : 'middle', 'font-size': 10, fill: C.axis() });

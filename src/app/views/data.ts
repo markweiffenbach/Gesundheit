@@ -2,6 +2,7 @@
 import { formatDE, isValidISO, todayISO } from '../../core/dates';
 import type { Indication, Person, Sex } from '../../core/model';
 import { INDICATIONS } from '../../core/vaccines';
+import { excelPage } from './excel';
 import { h, icon, parseNumber } from '../dom';
 import { message, store } from '../store';
 import { VaultError, platformAuthenticatorAvailable } from '../vault';
@@ -22,6 +23,9 @@ export const dataPage = (): Page => ({
       section('Personen',
         ...store.persons.map((p) => navRow([icon('person', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, p.name), h('div', { class: 'caption' }, personLine(p)))], () => navigate(personForm(p)))),
         h('button', { class: 'row link', onclick: () => navigate(personForm({ name: store.persons.length === 1 ? 'Sascha' : '' })) }, icon('plus', 'icon accent'), ' Person hinzufügen')),
+      section('Excel-Datei',
+        navRow([icon('download', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Aus Excel-Datei übernehmen'),
+          h('div', { class: 'caption' }, 'Z. B. „Gesundheit.xlsx“ aus Google Drive – wie bei der Renten-App'))], () => navigate(excelPage()))),
       section('Zwischen den iPhones austauschen',
         navRow([icon('sync', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Austausch per AirDrop'),
           h('div', { class: 'caption' }, store.prefs.lastExchange ? `Zuletzt empfangen am ${formatDE(todayISO(new Date(store.prefs.lastExchange)))}` : 'Verschlüsselte Datei senden oder empfangen'))], () => navigate(exchangePage()))),

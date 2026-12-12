@@ -1,7 +1,8 @@
 // Zentrale App-Daten: alle Datensätze (entschlüsselt nur im Speicher, solange die App entsperrt ist).
 import { decryptExchange, encryptExchange } from '../core/exchange';
 import { mergeData, MergeStats } from '../core/merge';
-import { Collection, HealthData, Person, Rec, alive, emptyData, isHealthData, uid } from '../core/model';
+import { COLLECTIONS, Collection, HealthData, Person, Rec, alive, emptyData, isHealthData, uid } from '../core/model';
+import type { ImportPlan } from '../core/xlsximport';
 import { Vault } from './vault';
 
 type Listener = () => void;
@@ -87,6 +88,26 @@ export class HealthStore {
         for (const r of this.data[k] as (Rec & { personId?: string })[]) if (r.personId === id && !r.deleted) this.markDeleted(k, r.id, now);
       }
     }
+    await this.persist();
+    this.emit();
+  }
+
+  // ---------- Excel-Import ----------
+
+  /** Übernimmt einen geprüften Import-Plan (siehe core/xlsximport) in einem Schritt. */
+  async applyImport(plan: ImportPlan) {
+    if (!this.data) throw new Error('gesperrt');
+    const now = Date.now();
+    for (const c of COLLECTIONS) {
+      const list = this.data[c] as Rec[];
+      for (const rec of plan.upserts[c]) {
+        const full = { ...rec, updatedAt: now };
+        const i = list.findIndex((r) => r.id === full.id);
+        if (i >= 0) list[i] = full; else list.push(full);
+      }
+      for (const id of plan.removals[c]) this.markDeleted(c, id, now);
+    }
+    if (!this.selected && this.persons.length) this.prefs.personId = this.persons[0].id;
     await this.persist();
     this.emit();
   }

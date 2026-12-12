@@ -33,7 +33,7 @@ export interface Analyte {
 }
 
 export const CATEGORIES = [
-  'Vitalwerte', 'Blutbild', 'Blutzucker', 'Blutfette', 'Niere', 'Leber & Galle', 'Elektrolyte & Mineralstoffe',
+  'Vitalwerte', 'Blutbild', 'Blutzucker', 'Blutfette', 'Niere', 'Leber & Galle', 'Bauchspeicheldrüse', 'Elektrolyte & Mineralstoffe',
   'Schilddrüse', 'Entzündung', 'Eisenhaushalt', 'Vitamine', 'Muskel', 'Prostata', 'Weitere Werte',
 ];
 
@@ -179,6 +179,14 @@ export const ANALYTES: Analyte[] = [
   { id: 'bili', name: 'Bilirubin gesamt', short: 'Bilirubin', aliases: ['Bilirubin gesamt', 'Bilirubin, gesamt', 'Gesamt-Bilirubin', 'Gesamtbilirubin', 'Bilirubin'], category: 'Leber & Galle', unit: 'mg/dl',
     units: [{ unit: 'µmol/l', factor: 0.05847 }], ref: { all: [null, 1.2] }, decimals: 2,
     about: 'Abbauprodukt des roten Blutfarbstoffs, wird über die Leber ausgeschieden.', high: 'Leicht erhöhte Werte sind oft harmlos (Gilbert-Syndrom); deutlich erhöhte Werte können auf Leber- oder Gallenprobleme hinweisen.' },
+  { id: 'ldh', name: 'LDH (Laktatdehydrogenase)', short: 'LDH', aliases: ['LDH', 'Laktatdehydrogenase', 'Lactatdehydrogenase', 'LDH gesamt'], category: 'Leber & Galle', unit: 'U/l', unitAliases: ['U/L', 'IU/l', 'IE/l'],
+    ref: { all: [null, 250] }, decimals: 0,
+    about: 'Enzym, das in fast allen Körperzellen vorkommt (Leber, Herz, Muskeln, rote Blutkörperchen).', high: 'Erhöht, wenn Zellen geschädigt werden – z. B. bei Leberbelastung, nach Sport oder Muskelverletzung. Für sich allein wenig spezifisch.' },
+
+  // ---------- Bauchspeicheldrüse ----------
+  { id: 'lipase', name: 'Lipase', aliases: ['Lipase', 'LIP', 'Pankreaslipase'], category: 'Bauchspeicheldrüse', unit: 'U/l', unitAliases: ['U/L', 'IU/l', 'IE/l'],
+    ref: { all: [null, 60] }, decimals: 0,
+    about: 'Verdauungsenzym der Bauchspeicheldrüse.', high: 'Deutlich erhöht vor allem bei einer Entzündung der Bauchspeicheldrüse; leichte Erhöhungen sind oft unbedeutend.' },
 
   // ---------- Elektrolyte ----------
   { id: 'na', name: 'Natrium', aliases: ['Natrium', 'Na', 'Na+'], category: 'Elektrolyte & Mineralstoffe', unit: 'mmol/l', ref: { all: [135, 145] }, decimals: 0,

@@ -9,6 +9,8 @@ import { decryptExchange, encryptExchange } from '../src/core/exchange';
 import { vaccinationStatus } from '../src/core/vaccines';
 import { checkupStatus } from '../src/core/checkups';
 import { todosOf } from '../src/core/summary';
+import { readFileSync } from 'node:fs';
+import { cellDate, matchVaccine, planImport, readTables } from '../src/core/xlsximport';
 
 const tests: [string, () => void | Promise<void>][] = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -169,6 +171,77 @@ test('Vorsorge und offene Punkte', () => {
   const todos = todosOf(p, data, TODAY);
   assert.ok(todos.some((t) => t.kind === 'wert' && t.ref === 'ldl'));
   assert.ok(todos.some((t) => t.kind === 'impfung' && t.ref === 'zoster'));
+});
+
+test('Excel-Import: Blätter erkennen, abgleichen, erneut übernehmen', async () => {
+  assert.equal(cellDate(45000), '2023-03-15');
+  assert.equal(cellDate('ca. 09/2013'), '2013-09-01');
+  assert.equal(cellDate('31.02.2025'), null);
+  assert.equal(matchVaccine('Tetanus, Diphtherie, Keuchhusten, Polio', 'Boostrix Polio').productId, 'tdap-ipv');
+  assert.equal(matchVaccine('Hepatitis A+B', '').productId, 'hepab');
+  assert.equal(matchVaccine('Pneumokokken', 'Pneumovax 23').productId, 'ppsv23');
+  assert.equal(matchVaccine('', 'Shingrix').productId, 'zoster');
+
+  const bytes = new Uint8Array(readFileSync(new URL('./tests/fixtures/beispiel.xlsx', import.meta.url) /* Test läuft gebündelt aus health/ */));
+  const tables = await readTables(bytes);
+  // Vorhandene Person „Anna“ wird wiederverwendet, ein in der App eingetragener Wert bleibt
+  const own = { id: 'eigen', updatedAt: 1, personId: 'anna', date: '2026-01-01', analyteId: 'ldl', value: 120, unit: 'mg/dl' };
+  const base: HealthData = { ...emptyData(), persons: [{ id: 'anna', updatedAt: 1, name: 'anna' }], measurements: [own] };
+  const plan = planImport(tables, base);
+  assert.deepEqual(plan.stats.persons, { added: 1, updated: 1, removed: 0, unchanged: 0 });
+  const anna = plan.upserts.persons.find((p) => p.id === 'anna') as Person;
+  assert.equal(anna.birthDate, '1964-03-02');
+  assert.equal(anna.sex, 'w');
+  assert.deepEqual(anna.indications, ['fsme']);
+  const ben = plan.upserts.persons.find((p) => p.id !== 'anna') as Person;
+  assert.equal(ben.birthDate, '1970-08-15');
+  assert.ok(ben.id.startsWith('xl-p-'));
+
+  const v = plan.upserts.vaccinations as Vaccination[];
+  assert.equal(plan.stats.vaccinations.added, 7);
+  assert.equal(plan.warnings.filter((w) => w.startsWith('Impfungen')).length, 2);
+  const boostrix = v.find((x) => x.productId === 'tdap-ipv')!;
+  assert.equal(boostrix.batch, 'AB12C345');
+  assert.equal(boostrix.personId, 'anna');
+  assert.equal(v.find((x) => x.productId === 'td')!.product, 'Td (Erwachsene)');
+  assert.ok(v.some((x) => x.productId === 'pcv') && v.some((x) => x.productId === 'ppsv23') && v.some((x) => x.productId === 'je'));
+  assert.equal(v.find((x) => x.productId === 'other')!.product, 'Menjugate');
+
+  const m = plan.upserts.measurements as any[];
+  assert.equal(m.length, 7);
+  assert.equal(m.find((x) => x.analyteId === 'gpt').refHigh, 35);
+  assert.equal(m.find((x) => x.analyteId === 'ldl').unit, 'mmol/l');
+  assert.equal(m.find((x) => x.analyteId === 'crp').qualifier, '<');
+  assert.equal(m.find((x) => x.analyteId === 'hba1c').value, 5.8);
+  assert.equal(m.find((x) => x.analyteId === 'lipase').unit, 'U/l');
+  assert.equal(m.find((x) => x.analyteId === 'weight').value, 64.5);
+  assert.equal(m.find((x) => x.customName === 'Vitamin K2').analyteId, 'custom:vitamin k2');
+  assert.equal(new Set(m.filter((x) => x.source === 'Labor X').map((x) => x.batchId)).size, 1);
+  assert.ok(plan.warnings.some((w) => w.includes('LDH')));
+
+  const c = plan.upserts.checkups as any[];
+  assert.equal(c.find((x) => x.typeId === 'darm').nextDue, '2025-03-01');
+  assert.equal(c.find((x) => x.typeId === 'other').name, 'Osteoporose-Messung');
+
+  // Übernehmen und dieselbe Datei erneut lesen: nichts ändert sich
+  const after: HealthData = { ...emptyData() };
+  for (const k of ['persons', 'vaccinations', 'measurements', 'checkups'] as const) {
+    const map = new Map((base[k] as any[]).map((r) => [r.id, r]));
+    for (const r of plan.upserts[k]) map.set(r.id, { ...r, updatedAt: 2 });
+    (after as any)[k] = [...map.values()];
+  }
+  const again = planImport(tables, after);
+  for (const k of ['persons', 'vaccinations', 'measurements', 'checkups'] as const) {
+    assert.equal(again.upserts[k].length, 0, k);
+    assert.equal(again.removals[k].length, 0, k);
+  }
+  // Eine Zeile fehlt in der neuen Datei → nur dieser importierte Eintrag wird entfernt, der eigene bleibt
+  const fewer = tables.map((t) => (t.name === 'Blutwerte' ? { ...t, rows: t.rows.filter((r) => r[2] !== 'Lipase') } : t));
+  const third = planImport(fewer, after);
+  assert.equal(third.removals.measurements.length, 1);
+  assert.ok(!third.removals.measurements.includes('eigen'));
+  // Ohne Blatt „Vorsorge“ wird dort nichts entfernt
+  assert.equal(planImport(tables.filter((t) => t.name !== 'Vorsorge'), after).removals.checkups.length, 0);
 });
 
 let failed = 0;
