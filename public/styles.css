@@ -350,3 +350,42 @@ textarea.text { resize: vertical; font-size: 14px; line-height: 1.4; }
 .sheet-title { padding: 12px 16px; }
 .toast { position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 80px); transform: translateX(-50%); background: rgba(30,30,30,0.92); color: #fff; padding: 10px 16px; border-radius: 20px; display: flex; gap: 8px; align-items: center; z-index: 80; font-size: 14px; max-width: 90vw; }
 .toast .icon { color: #30d158; }
+
+/* ---------- Akte, Dokumente, Sicherung ---------- */
+.record-line { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; font-size: 12px; }
+.record-line .icon { vertical-align: -2px; }
+.backup-banner { width: 100%; text-align: left; }
+.field.inline .select { width: auto; max-width: 160px; }
+.doc-image { width: 100%; height: auto; border-radius: 12px; background: var(--card); display: block; }
+.doc-image.small { max-height: 260px; object-fit: contain; }
+.swatch.target { border-top-color: #8a4fd8; }
+.swatch.med { background: rgba(138, 79, 216, 0.25); }
+@media (prefers-color-scheme: dark) { .swatch.target { border-top-color: #bf8cff; } .swatch.med { background: rgba(191, 140, 255, 0.35); } }
+.tabbar button span { white-space: nowrap; }
+
+/* ---------- Arztbericht ---------- */
+.doctor-report { background: #fff; color: #111; border-radius: 12px; padding: 18px 16px; font-size: 12px; line-height: 1.35; display: flex; flex-direction: column; gap: 14px; }
+.rep-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; border-bottom: 2px solid #111; padding-bottom: 8px; }
+.rep-title { font-size: 18px; font-weight: 700; }
+.rep-sub { font-size: 12px; color: #444; }
+.rep-h { font-size: 13px; font-weight: 700; margin: 0 0 6px; text-transform: uppercase; letter-spacing: 0.3px; color: #111; border-bottom: 0.5px solid #999; padding-bottom: 2px; }
+.rep-block { break-inside: avoid-page; }
+.rep-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 2px; }
+.rep-muted { color: #666; }
+.rep-small { font-size: 11px; color: #444; margin-top: 4px; }
+.rep-foot { font-size: 10px; color: #666; border-top: 0.5px solid #999; padding-top: 6px; }
+.rep-table { width: 100%; border-collapse: collapse; font-size: 11px; font-variant-numeric: tabular-nums; }
+.rep-table th { text-align: left; font-weight: 600; border-bottom: 1px solid #111; padding: 3px 4px; color: #111; }
+.rep-table td { border-bottom: 0.5px solid #ccc; padding: 3px 4px; vertical-align: top; }
+.rep-table tr { break-inside: avoid; }
+.rep-table .sparkline polyline { stroke: #257de0; }
+.doctor-report { overflow-x: auto; }
+
+@media print {
+  @page { size: A4; margin: 14mm 12mm; }
+  html, body, #app, .shell, main { height: auto !important; overflow: visible !important; background: #fff !important; display: block !important; }
+  .topbar, .tabbar, .no-print, .toast, .modal-backdrop, .shield { display: none !important; }
+  .page { padding: 0 !important; max-width: none !important; }
+  .doctor-report { border-radius: 0; padding: 0; overflow: visible; }
+  body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

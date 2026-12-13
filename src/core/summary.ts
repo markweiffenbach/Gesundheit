@@ -1,8 +1,9 @@
 // Auswertungen für Übersicht und Listen: aktuelle Werte je Person, Verlauf, offene Punkte.
 import { ANALYTES, CATEGORIES, Evaluation, analyte, analyteCategory, analyteName, bmi, evaluate, toMain } from './analytes';
 import { checkupStatus } from './checkups';
-import { ISODate, formatDE } from './dates';
+import { ISODate, daysBetween, formatDE } from './dates';
 import { HealthData, Measurement, Person, alive } from './model';
+import { detectTrend, isRecent } from './trends';
 import { VaxLevel, vaccinationStatus } from './vaccines';
 
 /** Messwerte einer Person inkl. berechnetem BMI, nach Datum aufsteigend. */
@@ -57,7 +58,7 @@ export function trend(s: Series, person: Person): { arrow: '↑' | '↓' | '→'
   return { arrow: pct > 0 ? '↑' : '↓', text: `${p} % ${pct > 0 ? 'höher' : 'niedriger'} als am ${formatDE(s.previous.date)}` };
 }
 
-export interface Todo { level: VaxLevel | 'warn' | 'bad'; kind: 'impfung' | 'vorsorge' | 'wert'; title: string; detail: string; date?: ISODate; ref: string }
+export interface Todo { level: VaxLevel | 'warn' | 'bad'; kind: 'impfung' | 'vorsorge' | 'wert' | 'trend' | 'termin'; title: string; detail: string; date?: ISODate; ref: string }
 
 const RANK: Record<Todo['level'], number> = { due: 0, bad: 1, soon: 2, open: 3, warn: 4, later: 5, ok: 6, info: 7 };
 
@@ -73,7 +74,14 @@ export function todosOf(person: Person, data: HealthData, today: ISODate): Todo[
   }
   for (const s of seriesOf(person, data)) {
     const e = s.evaluation;
-    if (e.level === 'warn' || e.level === 'bad') out.push({ level: e.level, kind: 'wert', title: s.name, detail: `${e.label} (${formatDE(s.latest.date)})`, date: s.latest.date, ref: s.analyteId });
+    const tr = isRecent(s, today) ? detectTrend(s, person) : null;
+    const worse = tr?.worsening ? ` – ${tr.direction === 'up' ? 'steigt' : 'sinkt'} seit ${tr.count} ${analyte(s.analyteId)?.vital ? 'Messungen' : 'Befunden'}` : '';
+    if (e.level === 'warn' || e.level === 'bad') out.push({ level: e.level, kind: 'wert', title: s.name, detail: `${e.label} (${formatDE(s.latest.date)})${worse}`, date: s.latest.date, ref: s.analyteId });
+    else if (tr?.worsening) out.push({ level: 'open', kind: 'trend', title: s.name, detail: `${tr.text} – noch ${e.target?.met ? 'im Zielbereich' : 'im Normbereich'}`, date: s.latest.date, ref: s.analyteId });
+  }
+  for (const v of alive(data.visits ?? []).filter((x) => x.personId === person.id && x.nextDate && x.nextDate >= today)) {
+    const days = daysBetween(today, v.nextDate!);
+    if (days <= 60) out.push({ level: 'soon', kind: 'termin', title: `Termin${v.doctor ? ' bei ' + v.doctor : v.specialty ? ' ' + v.specialty : ''}`, detail: `${formatDE(v.nextDate!)} (${days === 0 ? 'heute' : `in ${days} ${days === 1 ? 'Tag' : 'Tagen'}`})${v.reason ? ' · ' + v.reason : ''}`, date: v.nextDate, ref: v.id });
   }
   return out.sort((a, b) => RANK[a.level] - RANK[b.level] || (a.date ?? '').localeCompare(b.date ?? ''));
 }

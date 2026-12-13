@@ -1,27 +1,29 @@
 // Einstieg: Sperre, Einrichtung, Reiter-Navigation.
 import { h, icon } from './dom';
 import { message, store } from './store';
-import { Page, isExternalUIOpen, setNavigator } from './ui';
+import { Page, isExternalUIOpen, revokeAllURLs, setNavigator } from './ui';
 import { VaultError } from './vault';
 import { checkupsPage } from './views/checkups';
 import { dataPage, setOnWiped } from './views/data';
 import { overviewPage, setTabSwitcher } from './views/overview';
+import { recordsPage } from './views/records';
 import { vaccinesPage } from './views/vaccines';
 import { valuesPage } from './views/values';
 
-type Tab = 'overview' | 'vaccines' | 'values' | 'checkups' | 'data';
+type Tab = 'overview' | 'vaccines' | 'values' | 'checkups' | 'records' | 'data';
 const TABS: { id: Tab; label: string; icon: string; page: () => Page }[] = [
   { id: 'overview', label: 'Übersicht', icon: 'heart', page: overviewPage },
   { id: 'vaccines', label: 'Impfungen', icon: 'syringe', page: vaccinesPage },
   { id: 'values', label: 'Werte', icon: 'drop', page: valuesPage },
   { id: 'checkups', label: 'Vorsorge', icon: 'stethoscope', page: checkupsPage },
+  { id: 'records', label: 'Akte', icon: 'folder', page: recordsPage },
   { id: 'data', label: 'Daten', icon: 'doc', page: dataPage },
 ];
 
 const root = document.getElementById('app')!;
 let screen: 'boot' | 'setup' | 'locked' | 'app' = 'boot';
 let tab: Tab = 'overview';
-const stacks: Record<Tab, Page[]> = { overview: [], vaccines: [], values: [], checkups: [], data: [] };
+const stacks: Record<Tab, Page[]> = { overview: [], vaccines: [], values: [], checkups: [], records: [], data: [] };
 let lockMessage: string | null = null;
 let busy = false;
 let dirty = false;
@@ -190,6 +192,7 @@ function lock() {
   if (screen !== 'app') return;
   store.vault.lock();
   store.unload();
+  revokeAllURLs();
   for (const t of Object.keys(stacks) as Tab[]) stacks[t] = [];
   document.querySelectorAll('.modal-backdrop, .toast').forEach((e) => e.remove());
   screen = 'locked';

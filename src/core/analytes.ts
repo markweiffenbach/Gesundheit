@@ -305,6 +305,8 @@ export interface Evaluation {
   rangeSource: 'befund' | 'richtwert' | null;
   direction: 'high' | 'low' | null;
   converted: boolean;
+  /** Persönlicher Zielwert (falls festgelegt) und ob er erreicht ist */
+  target?: { range: Range; met: boolean; note?: string };
 }
 
 export const LEVEL_TEXT: Record<Level, string> = { ok: 'unauffällig', info: 'Hinweis', warn: 'auffällig', bad: 'deutlich auffällig' };
@@ -328,7 +330,31 @@ function catalogRange(a: Analyte, sex: Sex | undefined): Range | null {
   return null;
 }
 
-export function evaluate(m: Measurement, person: Pick<Person, 'sex'> | undefined): Evaluation {
+/**
+ * Bewertung eines Messwerts. Ein persönlicher Zielwert (z. B. LDL unter 70 laut Arzt) geht vor:
+ * Wird er verfehlt, gilt der Wert als auffällig, auch wenn er im allgemeinen Normbereich liegt.
+ */
+export function evaluate(m: Measurement, person: Pick<Person, 'sex' | 'targets'> | undefined): Evaluation {
+  const e = evaluateBase(m, person);
+  const t = person?.targets?.[m.analyteId];
+  const a = byId.get(m.analyteId);
+  if (!t || e.value === null || (t.low === undefined && t.high === undefined) || (a && e.unit !== a.unit)) return e;
+  const range: Range = [t.low ?? null, t.high ?? null];
+  const q = m.qualifier;
+  const tooHigh = t.high !== undefined && e.value > t.high && q !== '<';
+  const tooLow = t.low !== undefined && e.value < t.low && q !== '>';
+  const target = { range, met: !tooHigh && !tooLow, note: t.note };
+  if (target.met || e.level === 'bad') return { ...e, target };
+  const dir = tooHigh ? 'high' : 'low';
+  return { ...e, target, level: 'warn', direction: dir, label: e.level === 'warn' ? e.label : `${dir === 'high' ? 'über' : 'unter'} dem persönlichen Zielwert` };
+}
+
+/** Text für einen Zielbereich, z. B. „unter 70“ oder „60 – 100“. */
+export function formatTarget(t: { low?: number; high?: number }, decimals: number): string {
+  return formatRange([t.low ?? null, t.high ?? null], decimals);
+}
+
+function evaluateBase(m: Measurement, person: Pick<Person, 'sex'> | undefined): Evaluation {
   const a = byId.get(m.analyteId);
   const sex = person?.sex;
   if (m.value === undefined || m.value === null || !isFinite(m.value)) {

@@ -4,7 +4,7 @@ import type { Indication, Person, Sex } from '../../core/model';
 import { INDICATIONS } from '../../core/vaccines';
 import { excelPage } from './excel';
 import { h, icon, parseNumber } from '../dom';
-import { message, store } from '../store';
+import { DEFAULT_BACKUP_DAYS, message, store } from '../store';
 import { VaultError, platformAuthenticatorAvailable } from '../vault';
 import {
   Page, back, card, confirmDelete, dateInput, externalUI, field, flash, navRow, navigate, personLine, pickFile, refresh, section, selectInput, textInput,
@@ -16,9 +16,8 @@ export function setOnWiped(fn: () => void) { onWiped = fn; }
 export const dataPage = (): Page => ({
   id: 'data', title: 'Daten', large: true,
   render() {
-    const counts = store.data ? {
-      v: store.list('vaccinations').length, m: store.list('measurements').length, c: store.list('checkups').length,
-    } : { v: 0, m: 0, c: 0 };
+    const n = (c: Parameters<typeof store.list>[0]) => (store.data ? store.list(c).length : 0);
+    const days = store.daysSinceBackup();
     return h('div', { class: 'page stack' },
       section('Personen',
         ...store.persons.map((p) => navRow([icon('person', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, p.name), h('div', { class: 'caption' }, personLine(p)))], () => navigate(personForm(p)))),
@@ -29,11 +28,18 @@ export const dataPage = (): Page => ({
       section('Zwischen den iPhones austauschen',
         navRow([icon('sync', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Austausch per AirDrop'),
           h('div', { class: 'caption' }, store.prefs.lastExchange ? `Zuletzt empfangen am ${formatDE(todayISO(new Date(store.prefs.lastExchange)))}` : 'Verschlüsselte Datei senden oder empfangen'))], () => navigate(exchangePage()))),
+      section('Sicherung',
+        navRow([icon('archive', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Jetzt sichern'),
+          h('div', { class: `caption ${store.backupDue() ? 'warn-text' : ''}` }, days === null ? 'Noch keine Sicherung erstellt' : `Letzte Sicherung ${days === 0 ? 'heute' : `vor ${days} ${days === 1 ? 'Tag' : 'Tagen'}`} (${formatDE(todayISO(new Date(store.prefs.lastBackup!)))})`))], () => navigate(exchangePage())),
+        h('label', { class: 'field inline' }, h('span', { class: 'field-label grow' }, 'Erinnern nach'),
+          selectInput([{ value: '14', label: '2 Wochen' }, { value: '30', label: '4 Wochen' }, { value: '60', label: '2 Monaten' }, { value: '90', label: '3 Monaten' }, { value: '0', label: 'nie' }],
+            String(store.prefs.backupDays ?? DEFAULT_BACKUP_DAYS), (v) => { void store.setPrefs({ backupDays: Number(v) }); })),
+        h('div', { class: 'row caption' }, 'Eine Sicherung ist die verschlüsselte Austauschdatei: per AirDrop ans andere iPhone senden (dann hat es eine vollständige Kopie) oder über „In Dateien sichern“ ablegen.')),
       securitySection(),
       section('Gespeichert auf diesem iPhone',
-        h('div', { class: 'row' }, h('span', { class: 'row-label' }, 'Impfungen'), h('span', { class: 'row-value' }, String(counts.v))),
-        h('div', { class: 'row' }, h('span', { class: 'row-label' }, 'Werte'), h('span', { class: 'row-value' }, String(counts.m))),
-        h('div', { class: 'row' }, h('span', { class: 'row-label' }, 'Vorsorge-Einträge'), h('span', { class: 'row-value' }, String(counts.c)))),
+        ...([['Impfungen', 'vaccinations'], ['Blut- und Messwerte', 'measurements'], ['Vorsorge-Einträge', 'checkups'], ['Medikamente', 'medications'],
+          ['Diagnosen & Allergien', 'conditions'], ['Arztbesuche', 'visits'], ['Dokumente', 'documents']] as const)
+          .map(([label, c]) => h('div', { class: 'row' }, h('span', { class: 'row-label' }, label), h('span', { class: 'row-value' }, String(n(c)))))),
       section(null, navRow([icon('info', 'icon accent'), h('span', { class: 'row-label' }, 'Hinweise, Quellen & Haftung')], () => navigate(infoPage()))),
       h('button', { class: 'secondary danger', onclick: wipeAll }, icon('trash'), ' Alle Daten von diesem iPhone löschen'));
   },
@@ -105,7 +111,11 @@ export function exchangePage(): Page {
     const file = new File([text], name, { type: 'application/json' });
     if (navigator.canShare?.({ files: [file] })) {
       externalUI.since = Date.now();
-      try { await navigator.share({ files: [file], title: 'Gesundheit – Austausch' }); info = 'Datei gesendet. Auf dem anderen iPhone in der Gesundheits-App unter „Daten → Austausch“ empfangen.'; }
+      try {
+        await navigator.share({ files: [file], title: 'Gesundheit – Austausch' });
+        await store.markBackedUp();
+        info = 'Datei gesendet bzw. gesichert. Auf dem anderen iPhone in der Gesundheits-App unter „Daten → Austausch“ empfangen.';
+      }
       catch (e) { if (!(e instanceof DOMException && e.name === 'AbortError')) throw e; }
       finally { externalUI.since = 0; }
     } else {
@@ -113,6 +123,7 @@ export function exchangePage(): Page {
       const a = h('a', { href: url, download: name }) as HTMLAnchorElement;
       document.body.append(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      await store.markBackedUp();
       info = 'Datei wurde gespeichert.';
     }
   });
@@ -150,7 +161,8 @@ export function exchangePage(): Page {
             h('li', null, 'Die Datei ist mit AES-256 verschlüsselt; ohne das Austausch-Passwort ist sie nicht lesbar.'),
             h('li', null, 'AirDrop überträgt direkt von iPhone zu iPhone, ohne Server.'),
             h('li', null, 'Bitte nicht per E-Mail oder Cloud verschicken und die Datei nach dem Empfang löschen.'),
-            h('li', null, 'Die Datei eignet sich auch als Sicherung (z. B. auf einem USB-Stick) – sie ist nur mit dem Passwort lesbar.'))));
+            h('li', null, 'Die Datei ist zugleich eine Sicherung: z. B. über „In Dateien sichern“ ablegen – sie ist nur mit dem Passwort lesbar. Dokumente (Fotos, PDFs) sind enthalten.'),
+            h('li', null, 'Das Austausch-Passwort gut merken: Ohne es lässt sich eine Sicherung nicht wiederherstellen.'))));
     },
   };
 }

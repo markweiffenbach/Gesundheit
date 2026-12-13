@@ -1,11 +1,14 @@
 // „Aus Excel-Datei übernehmen“: .xlsx (z. B. aus Google Drive) lesen, Änderungen anzeigen, erst nach Bestätigung speichern.
-import type { Collection } from '../../core/model';
+import { COLLECTIONS, Collection } from '../../core/model';
 import { CollectionStats, ImportPlan, hasChanges, planImport, readTables } from '../../core/xlsximport';
 import { h, icon } from '../dom';
 import { message, store } from '../store';
 import { Page, back, card, flash, pickFile, refresh, section } from '../ui';
 
-const LABEL: Record<Collection, string> = { persons: 'Personen', vaccinations: 'Impfungen', measurements: 'Blut- und Messwerte', checkups: 'Vorsorge' };
+const LABEL: Record<Collection, string> = {
+  persons: 'Personen', vaccinations: 'Impfungen', measurements: 'Blut- und Messwerte', checkups: 'Vorsorge',
+  medications: 'Medikamente', conditions: 'Diagnosen & Allergien', visits: 'Arztbesuche', documents: 'Dokumente',
+};
 
 function statLine(s: CollectionStats): string {
   const parts = [s.added ? `${s.added} neu` : '', s.updated ? `${s.updated} geändert` : '', s.removed ? `${s.removed} entfernt` : '',
@@ -37,7 +40,7 @@ export function excelPage(): Page {
     busy = true; refresh();
     try {
       await store.applyImport(plan);
-      const n = (['vaccinations', 'measurements', 'checkups'] as Collection[]).reduce((a, c) => a + plan!.stats[c].added + plan!.stats[c].updated, 0);
+      const n = COLLECTIONS.filter((c) => c !== 'persons').reduce((a, c) => a + plan!.stats[c].added + plan!.stats[c].updated, 0);
       done = `Übernommen. ${n} Einträge neu oder aktualisiert.`;
       flash('Excel-Datei übernommen');
       plan = null;
@@ -51,14 +54,14 @@ export function excelPage(): Page {
       const p = plan;
       return h('div', { class: 'page stack' },
         card(h('div', { class: 'card-title' }, 'Daten aus einer Excel-Datei übernehmen'),
-          h('p', { class: 'small' }, 'Wie bei der Renten-App: Die Datei (z. B. „Gesundheit.xlsx“ in Google Drive) mit den Blättern „Personen“, „Impfungen“, „Blutwerte“ und „Vorsorge“ auswählen. Die App zeigt zuerst, was sich ändert – gespeichert wird erst nach „Übernehmen“.'),
+          h('p', { class: 'small' }, 'Wie bei der Renten-App: Die Datei (z. B. „Gesundheit.xlsx“ in Google Drive) mit den Blättern „Personen“, „Impfungen“, „Blutwerte“ und „Vorsorge“ (optional auch „Medikamente“, „Diagnosen“, „Arztbesuche“) auswählen. Die App zeigt zuerst, was sich ändert – gespeichert wird erst nach „Übernehmen“.'),
           h('p', { class: 'caption' }, 'Die Datei wird nur auf diesem iPhone gelesen. Bereits übernommene Zeilen werden erkannt und nicht doppelt angelegt; in der App eingetragene Daten bleiben unverändert.')),
         h('button', { class: p ? 'secondary' : 'primary', disabled: busy, onclick: choose }, icon('download'), busy && !p ? ' Datei wird gelesen …' : ' Excel-Datei auswählen'),
         error ? h('p', { class: 'error' }, error) : null,
         done ? h('p', { class: 'note' }, icon('checkCircle', 'icon green'), ' ', done) : null,
         p ? section(`Vorschau: ${fileName}`,
-          ...(['persons', 'vaccinations', 'measurements', 'checkups'] as Collection[])
-            .filter((c) => c === 'persons' || p.sheets.includes(c as never))
+          ...COLLECTIONS
+            .filter((c) => c === 'persons' || p.sheets.includes(c))
             .map((c) => h('div', { class: 'row' }, h('span', { class: 'row-label' }, LABEL[c]), h('span', { class: 'row-value small' }, statLine(p.stats[c])))),
           p.personNames.length ? h('div', { class: 'row caption' }, `Personen in der Datei: ${p.personNames.join(', ')}`) : null) : null,
         p && p.warnings.length ? section(`Hinweise (${p.warnings.length})`,

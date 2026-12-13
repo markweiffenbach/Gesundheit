@@ -1,12 +1,22 @@
 // Zentrale App-Daten: alle Datensätze (entschlüsselt nur im Speicher, solange die App entsperrt ist).
-import { decryptExchange, encryptExchange } from '../core/exchange';
+import { FileMap, decryptExchangeWithFiles, encryptExchange } from '../core/exchange';
 import { mergeData, MergeStats } from '../core/merge';
-import { COLLECTIONS, Collection, HealthData, Person, Rec, alive, emptyData, isHealthData, uid } from '../core/model';
+import { COLLECTIONS, Collection, DocumentMeta, HealthData, Person, Rec, alive, emptyData, isHealthData, normalizeData, uid } from '../core/model';
 import type { ImportPlan } from '../core/xlsximport';
 import { Vault } from './vault';
 
 type Listener = () => void;
-interface Prefs { personId?: string; exchangePassword?: string; lastExchange?: number }
+export interface Prefs {
+  personId?: string; exchangePassword?: string; lastExchange?: number;
+  /** Zeitpunkt der letzten Sicherung (gesendete oder gespeicherte Austauschdatei) */
+  lastBackup?: number;
+  /** Erinnerung an die Sicherung nach so vielen Tagen (0 = aus) */
+  backupDays?: number;
+  /** Kalender-Export ohne Gesundheitsdetails im Titel */
+  calendarNeutral?: boolean;
+}
+export const DEFAULT_BACKUP_DAYS = 30;
+const fileKey = (id: string) => 'file:' + id;
 
 export class HealthStore {
   readonly vault = new Vault();
@@ -20,7 +30,7 @@ export class HealthStore {
 
   async load() {
     const d = await this.vault.getJSON<HealthData>('db');
-    this.data = d && isHealthData(d) ? d : emptyData();
+    this.data = d && isHealthData(d) ? normalizeData(d) : emptyData();
     this.prefs = (await this.vault.getJSON<Prefs>('prefs')) ?? {};
     this.emit();
   }
@@ -84,13 +94,63 @@ export class HealthStore {
     const now = Date.now();
     this.markDeleted(c, id, now);
     if (c === 'persons') {
-      for (const k of ['vaccinations', 'measurements', 'checkups'] as Collection[]) {
+      for (const k of COLLECTIONS.filter((x) => x !== 'persons')) {
         for (const r of this.data[k] as (Rec & { personId?: string })[]) if (r.personId === id && !r.deleted) this.markDeleted(k, r.id, now);
       }
     }
     await this.persist();
+    await this.collectFiles();
     this.emit();
   }
+
+  // ---------- Dokumente (Fotos, PDFs) ----------
+
+  /** Speichert ein Dokument: Beschreibung in den Daten, Inhalt getrennt verschlüsselt. */
+  async saveDocument(meta: Omit<DocumentMeta, 'id' | 'updatedAt'> & { id?: string }, bytes?: Uint8Array): Promise<DocumentMeta> {
+    const id = meta.id ?? uid();
+    if (bytes) await this.vault.put(fileKey(id), bytes);
+    return this.upsert<DocumentMeta>('documents', { ...meta, id });
+  }
+
+  async readFile(id: string): Promise<Uint8Array | null> { return this.vault.get(fileKey(id)); }
+
+  /** Entfernt Datei-Inhalte, deren Dokument gelöscht wurde. */
+  async collectFiles() {
+    if (!this.data || !this.vault.isUnlocked) return;
+    const keep = new Set(alive(this.data.documents).map((d) => fileKey(d.id)));
+    for (const name of await this.vault.names('file:')) if (!keep.has(name)) await this.vault.remove(name);
+  }
+
+  private async allFiles(): Promise<FileMap> {
+    const files: FileMap = {};
+    for (const d of alive(this.data?.documents ?? [])) {
+      const bytes = await this.readFile(d.id);
+      if (bytes) files[d.id] = bytes;
+    }
+    return files;
+  }
+
+  // ---------- Sicherung ----------
+
+  get backupDays() { return this.prefs.backupDays ?? DEFAULT_BACKUP_DAYS; }
+
+  /** Tage seit der letzten Sicherung (null = noch nie). */
+  daysSinceBackup(now = Date.now()): number | null {
+    return this.prefs.lastBackup ? Math.floor((now - this.prefs.lastBackup) / 86_400_000) : null;
+  }
+
+  /** Sicherung fällig? Nur wenn überhaupt Daten vorhanden sind und die Erinnerung eingeschaltet ist. */
+  backupDue(now = Date.now()): boolean {
+    if (!this.backupDays || !this.data) return false;
+    const hasData = COLLECTIONS.some((c) => c !== 'persons' && alive(this.data![c] as Rec[]).length > 0);
+    if (!hasData) return false;
+    const d = this.daysSinceBackup(now);
+    return d === null || d >= this.backupDays;
+  }
+
+  async markBackedUp() { this.prefs.lastBackup = Date.now(); await this.persist(); this.emit(); }
+
+  async setPrefs(p: Partial<Prefs>) { Object.assign(this.prefs, p); await this.persist(); this.emit(); }
 
   // ---------- Excel-Import ----------
 
@@ -116,16 +176,23 @@ export class HealthStore {
 
   async exportExchange(password: string): Promise<string> {
     if (!this.data) throw new Error('gesperrt');
-    return encryptExchange(this.data, password);
+    return encryptExchange(this.data, password, undefined, await this.allFiles());
   }
 
   async importExchange(text: string, password: string): Promise<MergeStats> {
     if (!this.data) throw new Error('gesperrt');
-    const incoming = await decryptExchange(text, password);
+    const { data: incoming, files } = await decryptExchangeWithFiles(text, password);
     const { data, stats } = mergeData(this.data, incoming);
+    // Dokument-Inhalte übernehmen, die hier noch fehlen
+    const have = new Set(await this.vault.names('file:'));
+    for (const d of alive(data.documents)) {
+      if (!have.has(fileKey(d.id)) && files[d.id]) await this.vault.put(fileKey(d.id), files[d.id]);
+    }
     this.data = data;
     this.prefs.lastExchange = Date.now();
+    if (!this.selected && this.persons.length) this.prefs.personId = this.persons[0].id;
     await this.persist();
+    await this.collectFiles();
     this.emit();
     return stats;
   }
