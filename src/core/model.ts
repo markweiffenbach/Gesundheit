@@ -15,7 +15,11 @@ export interface Person extends Rec {
   sex?: Sex;
   heightCm?: number;
   indications?: Indication[];
+  /** Persönliche Zielwerte je Wert (in der Haupteinheit des Werts), z. B. ein strengeres LDL-Ziel laut Arzt. */
+  targets?: Record<string, Target>;
 }
+
+export interface Target { low?: number; high?: number; note?: string }
 
 export interface Vaccination extends Rec {
   personId: string;
@@ -64,6 +68,56 @@ export interface Checkup extends Rec {
   note?: string;
 }
 
+export interface Medication extends Rec {
+  personId: string;
+  name: string;
+  /** z. B. „10 mg, 1× abends“ */
+  dose?: string;
+  /** Wofür, z. B. „Cholesterin“ */
+  reason?: string;
+  start?: ISODate;
+  /** Leer = wird noch eingenommen */
+  end?: ISODate;
+  note?: string;
+}
+
+export type ConditionKind = 'diagnose' | 'allergie';
+export interface Condition extends Rec {
+  personId: string;
+  kind: ConditionKind;
+  name: string;
+  since?: ISODate;
+  /** Leer = besteht weiterhin */
+  until?: ISODate;
+  /** Bei Allergien: Reaktion, z. B. „Hautausschlag“ */
+  reaction?: string;
+  note?: string;
+}
+
+export interface Visit extends Rec {
+  personId: string;
+  date: ISODate;
+  doctor?: string;
+  specialty?: string;
+  reason?: string;
+  result?: string;
+  /** Vereinbarter nächster Termin */
+  nextDate?: ISODate;
+  note?: string;
+}
+
+export type DocCategory = 'befund' | 'arztbrief' | 'impfpass' | 'rezept' | 'sonstiges';
+/** Beschreibung eines Dokuments (Foto oder PDF). Der Inhalt liegt getrennt und verschlüsselt im Gerätespeicher („file:<id>“). */
+export interface DocumentMeta extends Rec {
+  personId: string;
+  date: ISODate;
+  title: string;
+  category: DocCategory;
+  mime: string;
+  size: number;
+  note?: string;
+}
+
 export interface HealthData {
   format: 'gesundheit';
   version: 1;
@@ -71,12 +125,24 @@ export interface HealthData {
   vaccinations: Vaccination[];
   measurements: Measurement[];
   checkups: Checkup[];
+  medications: Medication[];
+  conditions: Condition[];
+  visits: Visit[];
+  documents: DocumentMeta[];
 }
 
-export type Collection = 'persons' | 'vaccinations' | 'measurements' | 'checkups';
-export const COLLECTIONS: Collection[] = ['persons', 'vaccinations', 'measurements', 'checkups'];
+export type Collection = 'persons' | 'vaccinations' | 'measurements' | 'checkups' | 'medications' | 'conditions' | 'visits' | 'documents';
+export const COLLECTIONS: Collection[] = ['persons', 'vaccinations', 'measurements', 'checkups', 'medications', 'conditions', 'visits', 'documents'];
+/** Sammlungen der ersten Version – ältere Austauschdateien enthalten nur diese. */
+const CORE: Collection[] = ['persons', 'vaccinations', 'measurements', 'checkups'];
 
-export const emptyData = (): HealthData => ({ format: 'gesundheit', version: 1, persons: [], vaccinations: [], measurements: [], checkups: [] });
+export const emptyData = (): HealthData => ({ format: 'gesundheit', version: 1, persons: [], vaccinations: [], measurements: [], checkups: [], medications: [], conditions: [], visits: [], documents: [] });
+
+/** Ergänzt fehlende (neuere) Sammlungen, z. B. bei Daten oder Austauschdateien einer älteren App-Version. */
+export function normalizeData(d: HealthData): HealthData {
+  for (const c of COLLECTIONS) if (!Array.isArray(d[c])) (d as unknown as Record<string, unknown[]>)[c] = [];
+  return d;
+}
 
 export function uid(): string {
   const b = crypto.getRandomValues(new Uint8Array(12));
@@ -92,5 +158,5 @@ export function byDate<T extends { date: ISODate }>(list: T[], desc = false): T[
 /** Prüft eingelesene Daten grob auf die erwartete Form. */
 export function isHealthData(v: unknown): v is HealthData {
   const d = v as HealthData;
-  return !!d && d.format === 'gesundheit' && COLLECTIONS.every((c) => Array.isArray(d[c]));
+  return !!d && d.format === 'gesundheit' && CORE.every((c) => Array.isArray(d[c]));
 }

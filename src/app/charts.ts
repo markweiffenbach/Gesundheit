@@ -2,7 +2,7 @@
 // Farben: eine Datenreihe (Blau), Status-Farben nur zusammen mit Text (Tooltip, Liste darunter).
 import { Evaluation, Level, Range, evaluate, formatValue, rangePosition } from '../core/analytes';
 import { formatDE, formatShort, parts } from '../core/dates';
-import type { Measurement, Person } from '../core/model';
+import type { Measurement, Medication, Person } from '../core/model';
 import { h, svg } from './dom';
 
 const dark = () => window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -13,6 +13,9 @@ const C = {
   grid: () => (dark() ? '#303030' : '#e7e7e7'),
   axis: () => (dark() ? '#9c9c9c' : '#666666'),
   surface: () => (dark() ? '#1c1c1e' : '#ffffff'),
+  target: () => (dark() ? '#bf8cff' : '#8a4fd8'),
+  med: () => (dark() ? 'rgba(191,140,255,0.30)' : 'rgba(138,79,216,0.18)'),
+  medText: () => (dark() ? '#d6b8ff' : '#6a33b5'),
 };
 export const LEVEL_COLOR: Record<Level, string> = { ok: '#0aac23', info: '#8e8e93', warn: '#fbb315', bad: '#dc3c3d' };
 
@@ -30,24 +33,31 @@ function niceTicks(min: number, max: number, count = 4): number[] {
   return out;
 }
 
-/** Verlauf mit grünem Normbereich; Antippen zeigt Datum, Wert und Bewertung. */
-export function trendChart(points: Measurement[], person: Person, decimals: number): HTMLElement {
+/** Verlauf mit grünem Normbereich; Antippen zeigt Datum, Wert und Bewertung.
+ *  Optional: persönlicher Zielwert (lila gestrichelt) und Medikamente als Balken unter der Zeitachse. */
+export function trendChart(points: Measurement[], person: Person, decimals: number, extra: { meds?: Medication[]; target?: Range | null } = {}): HTMLElement {
   const evs = points.map((m) => ({ m, e: evaluate(m, person) }));
   const unit = evs[evs.length - 1]?.e.unit;
   const pts: Pt[] = evs.filter((x) => x.e.value !== null && x.e.unit === unit).map((x) => ({ ...x, t: time(x.m.date), v: x.e.value! }));
   const box = h('div', { class: 'trend' });
   if (!pts.length) return box;
   const range: Range | null = [...pts].reverse().find((p) => p.e.range)?.e.range ?? null;
-  const W = 340, H = 190, L = 40, R = 12, T = 14, B = 26;
+  const target = extra.target ?? null;
+  let tmin0 = Math.min(...pts.map((p) => p.t)), tmax0 = Math.max(...pts.map((p) => p.t));
+  if (tmin0 === tmax0) { tmin0 -= 86_400_000 * 180; tmax0 += 86_400_000 * 180; }
+  // Medikamente, die im dargestellten Zeitraum eingenommen wurden (max. 4 Spuren)
+  const meds = (extra.meds ?? []).filter((m) => (!m.start || time(m.start) <= tmax0) && (!m.end || time(m.end) >= tmin0)).slice(0, 4);
+  const LANE = 15;
+  const W = 340, PH = 190, L = 40, R = 12, T = 14, B = 26;
+  const H = PH + (meds.length ? meds.length * LANE + 6 : 0);
   let ymin = Math.min(...pts.map((p) => p.v)), ymax = Math.max(...pts.map((p) => p.v));
-  for (const b of range ?? []) if (b !== null) { ymin = Math.min(ymin, b); ymax = Math.max(ymax, b); }
+  for (const b of [...(range ?? []), ...(target ?? [])]) if (b !== null) { ymin = Math.min(ymin, b); ymax = Math.max(ymax, b); }
   const pad = (ymax - ymin || Math.abs(ymax) || 1) * 0.15;
   ymin -= pad; ymax += pad;
   if (ymin < 0 && pts.every((p) => p.v >= 0)) ymin = 0;
-  let tmin = Math.min(...pts.map((p) => p.t)), tmax = Math.max(...pts.map((p) => p.t));
-  if (tmin === tmax) { tmin -= 86_400_000 * 180; tmax += 86_400_000 * 180; }
+  const tmin = tmin0, tmax = tmax0;
   const x = (t: number) => L + ((t - tmin) / (tmax - tmin)) * (W - L - R);
-  const y = (v: number) => T + (1 - (v - ymin) / (ymax - ymin)) * (H - T - B);
+  const y = (v: number) => T + (1 - (v - ymin) / (ymax - ymin)) * (PH - T - B);
 
   const root = svg('svg', { viewBox: `0 0 ${W} ${H}`, class: 'trend-svg', role: 'img', 'aria-label': 'Verlauf' });
   // Gitter & Achse
@@ -60,7 +70,7 @@ export function trendChart(points: Measurement[], person: Person, decimals: numb
   // Normbereich
   if (range) {
     const top = range[1] !== null ? y(Math.min(range[1], ymax)) : T;
-    const bottom = range[0] !== null ? y(Math.max(range[0], ymin)) : H - B;
+    const bottom = range[0] !== null ? y(Math.max(range[0], ymin)) : PH - B;
     root.appendChild(svg('rect', { x: L, y: top, width: W - L - R, height: Math.max(0, bottom - top), fill: C.band() }));
     for (const b of [range[0], range[1]]) {
       if (b === null || b < ymin || b > ymax) continue;
@@ -82,11 +92,31 @@ export function trendChart(points: Measurement[], person: Person, decimals: numb
   }
   for (const t of ticks) {
     const d = new Date(t);
-    const lbl = svg('text', { x: x(t), y: H - 8, 'text-anchor': t === tmin ? 'start' : t === tmax ? 'end' : 'middle', 'font-size': 10, fill: C.axis() });
+    const lbl = svg('text', { x: x(t), y: PH - 8, 'text-anchor': t === tmin ? 'start' : t === tmax ? 'end' : 'middle', 'font-size': 10, fill: C.axis() });
     lbl.textContent = t === tmin || t === tmax ? formatShort(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`) : String(d.getUTCFullYear());
     root.appendChild(lbl);
   }
-  root.appendChild(svg('line', { x1: L, x2: W - R, y1: H - B, y2: H - B, stroke: C.grid(), 'stroke-width': 1 }));
+  root.appendChild(svg('line', { x1: L, x2: W - R, y1: PH - B, y2: PH - B, stroke: C.grid(), 'stroke-width': 1 }));
+  // Persönlicher Zielwert
+  if (target) {
+    for (const b of target) {
+      if (b === null || b < ymin || b > ymax) continue;
+      root.appendChild(svg('line', { x1: L, x2: W - R, y1: y(b), y2: y(b), stroke: C.target(), 'stroke-width': 1.5, 'stroke-dasharray': '6 4' }));
+      const tl = svg('text', { x: W - R - 2, y: y(b) - 4, 'text-anchor': 'end', 'font-size': 9.5, fill: C.target() });
+      tl.textContent = 'Ziel';
+      root.appendChild(tl);
+    }
+  }
+  // Medikamente als Balken unterhalb der Zeitachse, Beginn zusätzlich als senkrechte Linie im Verlauf
+  meds.forEach((m, i) => {
+    const a = Math.max(L, m.start ? x(time(m.start)) : L), b = Math.min(W - R, m.end ? x(time(m.end)) : W - R);
+    const yy = PH + 2 + i * LANE;
+    root.appendChild(svg('rect', { x: a, y: yy, width: Math.max(3, b - a), height: LANE - 4, rx: 3, fill: C.med() }));
+    const label = svg('text', { x: Math.min(a + 4, W - R - 60), y: yy + LANE - 7.5, 'font-size': 9.5, fill: C.medText() });
+    label.textContent = m.name.length > 28 ? m.name.slice(0, 27) + '…' : m.name;
+    root.appendChild(label);
+    if (m.start && time(m.start) > tmin) root.appendChild(svg('line', { x1: x(time(m.start)), x2: x(time(m.start)), y1: T, y2: PH - B, stroke: C.target(), 'stroke-width': 1, 'stroke-dasharray': '2 3', opacity: 0.7 }));
+  });
   // Linie und Punkte
   if (pts.length > 1) {
     root.appendChild(svg('polyline', { points: pts.map((p) => `${x(p.t)},${y(p.v)}`).join(' '), fill: 'none', stroke: C.series(), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
@@ -95,7 +125,7 @@ export function trendChart(points: Measurement[], person: Person, decimals: numb
     root.appendChild(svg('circle', { cx: x(p.t), cy: y(p.v), r: 5, fill: LEVEL_COLOR[p.e.level], stroke: C.surface(), 'stroke-width': 2 }));
   }
   // Fadenkreuz & Tooltip
-  const cross = svg('line', { y1: T, y2: H - B, stroke: C.axis(), 'stroke-width': 1, opacity: 0 });
+  const cross = svg('line', { y1: T, y2: PH - B, stroke: C.axis(), 'stroke-width': 1, opacity: 0 });
   const ring = svg('circle', { r: 8, fill: 'none', stroke: C.series(), 'stroke-width': 2, opacity: 0 });
   root.append(cross, ring);
   const tip = h('div', { class: 'tooltip', hidden: true });
@@ -116,7 +146,10 @@ export function trendChart(points: Measurement[], person: Person, decimals: numb
   root.addEventListener('pointermove', (e) => show(e.clientX));
   root.addEventListener('pointerleave', hide);
   box.append(root, tip);
-  if (range) box.append(h('div', { class: 'legend' }, h('span', { class: 'legend-item' }, h('span', { class: 'swatch fill band' }), 'Normbereich')));
+  if (range || target || meds.length) box.append(h('div', { class: 'legend' },
+    range ? h('span', { class: 'legend-item' }, h('span', { class: 'swatch fill band' }), 'Normbereich') : null,
+    target ? h('span', { class: 'legend-item' }, h('span', { class: 'swatch dashed target' }), 'Persönlicher Zielwert') : null,
+    meds.length ? h('span', { class: 'legend-item' }, h('span', { class: 'swatch fill med' }), 'Medikament (Einnahmezeitraum)') : null));
   return box;
 }
 

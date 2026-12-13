@@ -11,6 +11,12 @@ import { checkupStatus } from '../src/core/checkups';
 import { todosOf } from '../src/core/summary';
 import { readFileSync } from 'node:fs';
 import { cellDate, matchVaccine, planImport, readTables } from '../src/core/xlsximport';
+import { seriesOf } from '../src/core/summary';
+import { detectTrend } from '../src/core/trends';
+import { travelCheck } from '../src/core/travel';
+import { buildICS, upcomingEvents } from '../src/core/ics';
+import { decryptExchangeWithFiles } from '../src/core/exchange';
+import type { Measurement } from '../src/core/model';
 
 const tests: [string, () => void | Promise<void>][] = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -242,6 +248,111 @@ test('Excel-Import: Blätter erkennen, abgleichen, erneut übernehmen', async ()
   assert.ok(!third.removals.measurements.includes('eigen'));
   // Ohne Blatt „Vorsorge“ wird dort nichts entfernt
   assert.equal(planImport(tables.filter((t) => t.name !== 'Vorsorge'), after).removals.checkups.length, 0);
+});
+
+const meas = (date: string, analyteId: string, value: number, unit: string, o: Partial<Measurement> = {}): Measurement =>
+  ({ id: 'm' + ++n, updatedAt: 1, personId: 'p1', date, analyteId, value, unit, ...o });
+
+test('Persönlicher Zielwert geht vor dem Normbereich', () => {
+  const m = meas('2026-05-01', 'ldl', 110, 'mg/dl');
+  assert.equal(evaluate(m, person()).level, 'ok');
+  const strict = person({ targets: { ldl: { high: 70, note: 'Dr. Test' } } });
+  const e = evaluate(m, strict);
+  assert.equal(e.level, 'warn');
+  assert.equal(e.direction, 'high');
+  assert.equal(e.target!.met, false);
+  assert.match(e.label, /Zielwert/);
+  assert.equal(evaluate(meas('2026-05-01', 'ldl', 65, 'mg/dl'), strict).target!.met, true);
+  // Umrechnung: 1,5 mmol/l ≈ 58 mg/dl → Ziel erreicht
+  assert.equal(evaluate(meas('2026-05-01', 'ldl', 1.5, 'mmol/l'), strict).target!.met, true);
+});
+
+test('Trend: steigt seit drei Befunden, auch im Normbereich', () => {
+  const p = person();
+  const data: HealthData = { ...emptyData(), persons: [p], measurements: [
+    meas('2022-01-10', 'ggt', 22, 'U/l'), meas('2023-02-10', 'ggt', 28, 'U/l'), meas('2024-03-10', 'ggt', 35, 'U/l'), meas('2025-04-10', 'ggt', 44, 'U/l'),
+    meas('2023-01-10', 'hb', 15, 'g/dl'), meas('2024-01-10', 'hb', 15.05, 'g/dl'), meas('2025-01-10', 'hb', 14.9, 'g/dl'),
+  ] };
+  const ggt = seriesOf(p, data).find((s) => s.analyteId === 'ggt')!;
+  const tr = detectTrend(ggt, p)!;
+  assert.equal(tr.direction, 'up');
+  assert.equal(tr.count, 4);
+  assert.equal(tr.worsening, true);
+  assert.match(tr.text, /Steigt seit 4 Befunden/);
+  assert.equal(detectTrend(seriesOf(p, data).find((s) => s.analyteId === 'hb')!, p), null);
+  const todos = todosOf(p, data, TODAY);
+  assert.ok(todos.some((t) => t.kind === 'trend' && t.ref === 'ggt'));
+  // Älter als 3 Jahre → kein offener Punkt mehr
+  assert.ok(!todosOf(p, data, '2029-12-01').some((t) => t.kind === 'trend'));
+});
+
+test('Reise-Check: Gültigkeit zur Reisezeit', () => {
+  const p = person();
+  const list = [
+    vax('2018-03-01', 'td', ['tetanus', 'diphtherie']),
+    vax('2024-01-10', 'hepa', ['hepa']),
+    vax('2024-08-10', 'hepa', ['hepa']),
+    vax('2022-02-01', 'typhus', ['typhus'], { product: 'Typhim Vi' }),
+    vax('2015-05-05', 'gelbfieber', ['gelbfieber']),
+  ];
+  const r = travelCheck(p, list, { destinations: ['th'], depart: '2027-02-01', ret: '2028-03-15' }, TODAY);
+  const item = (id: string) => r.items.find((i) => i.id === r.items.find((x) => x.name.startsWith(id))?.id)!;
+  assert.equal(item('Tetanus').state, 'refresh');   // gültig nur bis 03/2028, Rückkehr danach
+  assert.equal(item('Hepatitis A').state, 'ok');
+  assert.equal(item('Typhus').state, 'refresh');    // 3 Jahre → 02/2025 abgelaufen
+  assert.equal(item('Gelbfieber').state, 'ok');
+  assert.equal(item('Tollwut').state, 'missing');
+  assert.equal(item('Tollwut').need, 'je nach Reise');
+  assert.ok(r.malaria && r.tropics);
+  const cruise = travelCheck(p, list, { destinations: [], depart: '2027-02-01', ret: '2027-02-15', cruise: true }, TODAY);
+  assert.equal(cruise.items.find((i) => i.id === 'influenza')!.state, 'missing');
+});
+
+test('Kalender: Termine und neutrale Titel', () => {
+  const p = person();
+  const data: HealthData = { ...emptyData(), persons: [p], vaccinations: [vax('2017-06-01', 'td', ['tetanus', 'diphtherie'])],
+    visits: [{ id: 'v1', updatedAt: 1, personId: 'p1', date: '2026-11-01', doctor: 'Dr. Test', nextDate: '2027-01-20' }] };
+  const ev = upcomingEvents([p], data, TODAY);
+  const tet = ev.find((e) => e.uid.endsWith('impfung-tetanus'))!;
+  assert.equal(tet.date, '2027-06-01');
+  assert.ok(ev.some((e) => e.uid.endsWith('termin-v1') && e.date === '2027-01-20'));
+  assert.ok(ev.find((e) => e.uid.endsWith('impfung-zoster'))!.overdue);
+  const neutral = buildICS(ev, true);
+  assert.ok(neutral.startsWith('BEGIN:VCALENDAR') && neutral.includes('DTSTART;VALUE=DATE:20270601'));
+  assert.ok(!neutral.includes('Tetanus') && !neutral.includes('Gürtelrose'));
+  assert.ok(buildICS(ev, false).includes('Tetanus'));
+  assert.ok(neutral.split('\r\n').every((l) => l.length <= 75));
+});
+
+test('Austauschdatei mit Dokumenten und älteren Dateien', async () => {
+  const d: HealthData = { ...emptyData(), persons: [person()], documents: [{ id: 'd1', updatedAt: 1, personId: 'p1', date: '2026-01-01', title: 'Befund', category: 'befund', mime: 'image/jpeg', size: 3 }] };
+  const file = await encryptExchange(d, 'geheimes Passwort', 100_000, { d1: new Uint8Array([1, 2, 255]) });
+  const { data, files } = await decryptExchangeWithFiles(file, 'geheimes Passwort');
+  assert.deepEqual([...files.d1], [1, 2, 255]);
+  assert.equal(data.documents.length, 1);
+  // Eine Datei der ersten App-Version (ohne neue Sammlungen) wird ergänzt
+  const old = { format: 'gesundheit', version: 1, persons: [person()], vaccinations: [], measurements: [], checkups: [] } as unknown as HealthData;
+  const merged = mergeData({ ...emptyData() }, old).data;
+  assert.deepEqual(merged.medications, []);
+});
+
+test('Excel-Import: Medikamente, Diagnosen, Arztbesuche', () => {
+  const tables = [
+    { name: 'Medikamente', rows: [['Person', 'Medikament', 'Dosis', 'Wofür', 'Seit', 'Bis'], ['Ben', 'Testostatin', '10 mg', 'Cholesterin', '01.03.2020', null], ['Ben', 'Altmittel', null, null, 43000, 44000]] },
+    { name: 'Diagnosen', rows: [['Person', 'Art', 'Bezeichnung', 'Reaktion', 'Seit'], ['Ben', 'Allergie', 'Penicillin', 'Ausschlag', null], ['Ben', 'Diagnose', 'Fettleber', null, '2019']] },
+    { name: 'Arztbesuche', rows: [['Person', 'Datum', 'Arzt', 'Fachrichtung', 'Anlass', 'Ergebnis', 'Nächster Termin'], ['Ben', '12.05.2026', 'Dr. Test', 'Hausarzt', 'Kontrolle', 'ok', '12.11.2026']] },
+  ];
+  const plan = planImport(tables as any, emptyData());
+  const meds = plan.upserts.medications as any[];
+  assert.equal(meds.length, 2);
+  assert.equal(meds[0].start, '2020-03-01');
+  assert.equal(meds[1].end, cellDate(44000));
+  const conds = plan.upserts.conditions as any[];
+  assert.equal(conds.find((c) => c.name === 'Penicillin').kind, 'allergie');
+  assert.equal(conds.find((c) => c.name === 'Fettleber').kind, 'diagnose');
+  assert.ok(plan.warnings.some((w) => w.includes('2019')));
+  assert.equal((plan.upserts.visits[0] as any).nextDate, '2026-11-12');
+  assert.equal(plan.stats.persons.added, 1);
 });
 
 let failed = 0;

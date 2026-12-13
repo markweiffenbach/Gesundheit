@@ -1,5 +1,5 @@
 // Excel-Import (wie bei der Renten-App): Eine .xlsx-Datei – z. B. aus Google Drive – mit den Blättern
-// „Personen“, „Impfungen“, „Blutwerte“ und „Vorsorge“ wird gelesen und mit den Daten in der App abgeglichen.
+// „Personen“, „Impfungen“, „Blutwerte“, „Vorsorge“ sowie optional „Medikamente“, „Diagnosen“ und „Arztbesuche“ wird gelesen und mit den Daten in der App abgeglichen.
 //
 // Regeln:
 // • Jede Zeile bekommt eine feste ID aus Person, Datum und Inhalt. Wird dieselbe Datei erneut übernommen,
@@ -11,7 +11,8 @@ import { ANALYTES, Analyte, customId } from './analytes';
 import { CHECKUP_TYPES } from './checkups';
 import { ISODate, iso, isValidISO } from './dates';
 import { parseValueText } from './labtext';
-import type { Checkup, Collection, HealthData, Indication, Measurement, Person, Rec, Sex, Vaccination } from './model';
+import { COLLECTIONS } from './model';
+import type { Checkup, Collection, Condition, HealthData, Indication, Measurement, Medication, Person, Rec, Sex, Vaccination, Visit } from './model';
 import { product as productById } from './vaccines';
 import { XLSXError, XLSXPackage, parseSheet } from './xlsx';
 
@@ -40,7 +41,7 @@ export async function readTables(bytes: Uint8Array): Promise<Table[]> {
     }
     tables.push({ name, rows: Array.from(rows, (r) => r ?? []) });
   }
-  if (!tables.length) throw new XLSXError('In der Datei wurde keines der Blätter „Personen“, „Impfungen“, „Blutwerte“ oder „Vorsorge“ gefunden.');
+  if (!tables.length) throw new XLSXError('In der Datei wurde keines der Blätter „Personen“, „Impfungen“, „Blutwerte“, „Vorsorge“, „Medikamente“, „Diagnosen“ oder „Arztbesuche“ gefunden.');
   return tables;
 }
 
@@ -49,9 +50,12 @@ export async function readTables(bytes: Uint8Array): Promise<Table[]> {
 const norm = (s: string) => s.toLowerCase().replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
   .replace(/[γ]/g, 'g').replace(/[^a-z0-9+]+/g, ' ').trim();
 
-type Kind = 'persons' | 'vaccinations' | 'measurements' | 'checkups';
+type Kind = Collection;
 function sheetKind(name: string): Kind | null {
   const n = norm(name);
+  if (/^(medikament|arznei|medikation)/.test(n)) return 'medications';
+  if (/^(diagnose|erkrankung|allergie|vorerkrankung)/.test(n)) return 'conditions';
+  if (/^(arztbesuch|arzttermin|besuche?\b|termine\b)/.test(n)) return 'visits';
   if (/^personen?\b/.test(n)) return 'persons';
   if (/^impf/.test(n)) return 'vaccinations';
   if (/^(blutwerte|werte|laborwerte|messwerte|labor)\b/.test(n)) return 'measurements';
@@ -227,9 +231,10 @@ function content(r: object): string {
 
 export function planImport(tables: Table[], current: HealthData): ImportPlan {
   const warnings: string[] = [];
-  const upserts: Record<Collection, Rec[]> = { persons: [], vaccinations: [], measurements: [], checkups: [] };
-  const removals: Record<Collection, string[]> = { persons: [], vaccinations: [], measurements: [], checkups: [] };
-  const stats: Record<Collection, CollectionStats> = { persons: emptyStats(), vaccinations: emptyStats(), measurements: emptyStats(), checkups: emptyStats() };
+  const perCollection = <T>(f: () => T) => Object.fromEntries(COLLECTIONS.map((c) => [c, f()])) as Record<Collection, T>;
+  const upserts = perCollection<Rec[]>(() => []);
+  const removals = perCollection<string[]>(() => []);
+  const stats = perCollection(emptyStats);
   const sheets: Kind[] = [];
 
   // Personen: vorhandene nach Namen zuordnen, sonst neu anlegen (mit fester ID, damit beide iPhones dieselbe bekommen)
@@ -249,6 +254,12 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   };
 
   const byKind = (k: Kind) => tables.filter((t) => sheetKind(t.name) === k);
+  const optDate = (v: CellValue | undefined, where: string, what: string): ISODate | undefined => {
+    if (v === undefined || v === null || text(v) === '') return undefined;
+    const d = cellDate(v);
+    if (!d) warnings.push(`${where}: ${what} „${text(v)}“ nicht als Datum erkannt.`);
+    return d ?? undefined;
+  };
 
   // ---- Personen ----
   for (const t of byKind('persons')) {
@@ -302,7 +313,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     keyCount.set(prefix + key, n);
     return `xl-${prefix}-` + stableHash(n > 1 ? `${key}#${n}` : key);
   };
-  const fresh: Record<Collection, Draft<Rec>[]> = { persons: [], vaccinations: [], measurements: [], checkups: [] };
+  const fresh = perCollection<Draft<Rec>[]>(() => []);
 
   for (const t of byKind('vaccinations')) {
     sheets.push('vaccinations');
@@ -434,6 +445,101 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }
   }
 
+  // ---- Medikamente ----
+  for (const t of byKind('medications')) {
+    sheets.push('medications');
+    const found = findHeader(t.rows, (h) => {
+      if (/^person|^name$/.test(h)) return 'person';
+      if (/medikament|wirkstoff|praeparat|arznei/.test(h)) return 'name';
+      if (/dosis|dosierung|einnahme/.test(h)) return 'dose';
+      if (/^grund|wofuer|anlass|indikation|gegen/.test(h)) return 'reason';
+      if (/^(seit|von|beginn|start)/.test(h)) return 'start';
+      if (/^(bis|ende|abgesetzt)/.test(h)) return 'end';
+      if (/hinweis|notiz|bemerkung|kommentar/.test(h)) return 'note';
+      return null;
+    }, ['person', 'name']);
+    if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Medikament“ nicht gefunden.`); continue; }
+    const { header: H, start } = found;
+    for (let r = start; r < t.rows.length; r++) {
+      const row = t.rows[r];
+      if (!row.some((v) => v !== undefined && v !== null)) continue;
+      const where = `Medikamente, Zeile ${r + 1}`;
+      const p = personFor(row[H.person], where);
+      const name = text(row[H.name]);
+      if (!p || !name) { if (p) warnings.push(`${where}: kein Medikament angegeben – Zeile übersprungen.`); continue; }
+      const from = optDate(row[H.start], where, 'Beginn'), to = optDate(row[H.end], where, 'Ende');
+      fresh.medications.push({
+        id: idFor('m', `${norm(p.name)}|${norm(name)}|${from ?? ''}`), personId: p.id, name, dose: text(row[H.dose]) || undefined,
+        reason: text(row[H.reason]) || undefined, start: from, end: to, note: text(row[H.note]) || undefined,
+      } as Draft<Medication>);
+    }
+  }
+
+  // ---- Diagnosen & Allergien ----
+  for (const t of byKind('conditions')) {
+    sheets.push('conditions');
+    const found = findHeader(t.rows, (h) => {
+      if (/^person|^name$/.test(h)) return 'person';
+      if (/^(art|typ)\b/.test(h)) return 'kind';
+      if (/diagnose|erkrankung|allergie|bezeichnung/.test(h)) return 'name';
+      if (/reaktion/.test(h)) return 'reaction';
+      if (/^(seit|von|beginn)/.test(h)) return 'since';
+      if (/^(bis|ende|ausgeheilt)/.test(h)) return 'until';
+      if (/hinweis|notiz|bemerkung|kommentar/.test(h)) return 'note';
+      return null;
+    }, ['person', 'name']);
+    if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Diagnose“ nicht gefunden.`); continue; }
+    const { header: H, start } = found;
+    for (let r = start; r < t.rows.length; r++) {
+      const row = t.rows[r];
+      if (!row.some((v) => v !== undefined && v !== null)) continue;
+      const where = `Diagnosen, Zeile ${r + 1}`;
+      const p = personFor(row[H.person], where);
+      const name = text(row[H.name]);
+      if (!p || !name) { if (p) warnings.push(`${where}: keine Bezeichnung angegeben – Zeile übersprungen.`); continue; }
+      const kindText = norm(text(row[H.kind]));
+      const kind = /allerg|unvertraeg/.test(kindText) || /allergie|unvertraeglichkeit/.test(norm(name)) ? 'allergie' : 'diagnose';
+      fresh.conditions.push({
+        id: idFor('d', `${norm(p.name)}|${kind}|${norm(name)}`), personId: p.id, kind, name,
+        since: optDate(row[H.since], where, 'Seit'), until: optDate(row[H.until], where, 'Bis'),
+        reaction: text(row[H.reaction]) || undefined, note: text(row[H.note]) || undefined,
+      } as Draft<Condition>);
+    }
+  }
+
+  // ---- Arztbesuche ----
+  for (const t of byKind('visits')) {
+    sheets.push('visits');
+    const found = findHeader(t.rows, (h) => {
+      if (/^person|^name$/.test(h)) return 'person';
+      if (/naechste|naechster|wiedervorstellung/.test(h)) return 'nextDate';
+      if (/^datum/.test(h)) return 'date';
+      if (/fach/.test(h)) return 'specialty';
+      if (/arzt|aerztin|praxis|klinik/.test(h)) return 'doctor';
+      if (/anlass|grund/.test(h)) return 'reason';
+      if (/ergebnis|befund|diagnose/.test(h)) return 'result';
+      if (/hinweis|notiz|bemerkung|kommentar/.test(h)) return 'note';
+      return null;
+    }, ['person', 'date']);
+    if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Datum“ nicht gefunden.`); continue; }
+    const { header: H, start } = found;
+    for (let r = start; r < t.rows.length; r++) {
+      const row = t.rows[r];
+      if (!row.some((v) => v !== undefined && v !== null)) continue;
+      const where = `Arztbesuche, Zeile ${r + 1}`;
+      const p = personFor(row[H.person], where);
+      if (!p) continue;
+      const date = cellDate(row[H.date]);
+      if (!date) { warnings.push(`${where}: Datum „${text(row[H.date])}“ nicht erkannt – Zeile übersprungen.`); continue; }
+      const doctor = text(row[H.doctor]) || undefined;
+      fresh.visits.push({
+        id: idFor('a', `${norm(p.name)}|${date}|${norm(doctor ?? '')}`), personId: p.id, date, doctor,
+        specialty: text(row[H.specialty]) || undefined, reason: text(row[H.reason]) || undefined, result: text(row[H.result]) || undefined,
+        nextDate: optDate(row[H.nextDate], where, 'Nächster Termin'), note: text(row[H.note]) || undefined,
+      } as Draft<Visit>);
+    }
+  }
+
   // ---- Mit vorhandenen Daten vergleichen ----
   for (const p of touched.values()) {
     const existing = current.persons.find((x) => x.id === p.id && !x.deleted);
@@ -441,8 +547,8 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     else if (content(existing) !== content(p)) { upserts.persons.push(p); stats.persons.updated++; }
     else stats.persons.unchanged++;
   }
-  for (const c of ['vaccinations', 'measurements', 'checkups'] as Collection[]) {
-    if (!sheets.includes(c as Kind)) continue;
+  for (const c of COLLECTIONS.filter((x) => x !== 'persons')) {
+    if (!sheets.includes(c)) continue;
     const existing = new Map((current[c] as Rec[]).map((r) => [r.id, r]));
     const seen = new Set<string>();
     for (const rec of fresh[c]) {

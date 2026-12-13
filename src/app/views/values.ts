@@ -1,13 +1,15 @@
 // Reiter „Werte“: Blutwerte und Messwerte – aktueller Stand, Befunde, Verlauf, Erfassung (auch aus Live-Text).
 import {
-  ANALYTES, CATEGORIES, Evaluation, LEVEL_TEXT, analyte, analyteName, customId, decimalsOf, evaluate, formatRange, formatValue, unitsOf,
+  ANALYTES, CATEGORIES, Evaluation, LEVEL_TEXT, analyte, analyteName, customId, decimalsOf, evaluate, formatRange, formatTarget, formatValue, unitsOf,
 } from '../../core/analytes';
+import { detectTrend } from '../../core/trends';
 import { ISODate, formatDE } from '../../core/dates';
 import { parseLabText, parseRefText, parseValueText, refText } from '../../core/labtext';
-import type { Measurement, Person } from '../../core/model';
+import type { DocumentMeta, Measurement, Medication, Person, Target } from '../../core/model';
 import { Report, Series, reportsOf, seriesOf, trend } from '../../core/summary';
 import { rangeBar, sparkline, trendChart } from '../charts';
 import { h, icon, parseNumber } from '../dom';
+import { addDocument, docRow } from './records';
 import { store } from '../store';
 import {
   Page, actionSheet, back, badge, card, confirmDelete, dateInput, empty, field, flash, navRow, navigate, personSelect, personSwitcher, refresh,
@@ -64,9 +66,11 @@ function valueText(m: Measurement, e: Evaluation): string {
 
 function seriesRow(s: Series, p: Person): HTMLElement {
   const e = s.evaluation;
+  const tr = detectTrend(s, p);
   return navRow([
     h('div', { class: 'grow' }, h('div', { class: 'row-title' }, analyteName(s.latest, true)),
-      h('div', { class: 'caption' }, `${formatDE(s.latest.date)} · ${e.label}`)),
+      h('div', { class: 'caption' }, `${formatDE(s.latest.date)} · ${e.label}`,
+        tr?.worsening ? h('span', { class: 'warn-text' }, ` · ${tr.direction === 'up' ? '↑ steigt' : '↓ sinkt'} seit ${tr.count}×`) : null)),
     sparkline(s.points, p),
     h('div', { class: 'value-cell' }, h('div', { class: `value ${e.level}` }, valueText(s.latest, e)), levelMark(e)),
   ], () => navigate(analytePage(p.id, s.analyteId)));
@@ -99,7 +103,10 @@ export const analytePage = (personId: string, analyteId: string): Page => ({
     const a = analyte(analyteId);
     const e = s.evaluation, dec = decimalsOf(s.latest);
     const t = trend(s, p);
+    const tr = detectTrend(s, p);
     const explain = e.direction === 'high' ? a?.high : e.direction === 'low' ? a?.low : undefined;
+    const meds = store.list<Medication>('medications').filter((m) => m.personId === p.id);
+    const target = p.targets?.[analyteId];
     return h('div', { class: 'page stack' },
       card(
         h('div', { class: 'caption' }, `${p.name} · ${formatDE(s.latest.date)}${s.latest.source ? ' · ' + s.latest.source : ''}`),
@@ -107,10 +114,16 @@ export const analytePage = (personId: string, analyteId: string): Page => ({
         h('div', { class: 'strong' }, e.label[0].toUpperCase() + e.label.slice(1)),
         rangeBar(e, dec),
         e.range ? h('p', { class: 'note' }, `${e.rangeSource === 'befund' ? 'Referenzbereich laut Befund' : 'Richtwert'}: ${formatRange(e.range, dec)} ${e.unit}`) : null,
+        e.target ? h('p', { class: 'note' }, h('strong', null, 'Persönlicher Zielwert: '), `${formatTarget(target ?? {}, dec)} ${e.unit} – ${e.target.met ? 'erreicht ✓' : 'nicht erreicht'}${e.target.note ? ` (${e.target.note})` : ''}`) : null,
         e.converted ? h('p', { class: 'caption' }, `Umgerechnet aus ${s.latest.value?.toString().replace('.', ',')} ${s.latest.unit}.`) : null,
         t ? h('p', { class: 'note' }, `${t.arrow} ${t.text}`) : null),
       explain ? h('div', { class: `banner ${e.level === 'bad' ? 'bad' : 'warn'}` }, icon('info', 'icon big'), h('p', { class: 'sub' }, explain)) : null,
-      s.points.length > 1 ? card(h('div', { class: 'card-title' }, 'Verlauf'), trendChart(s.points, p, dec)) : null,
+      tr ? h('div', { class: `banner ${tr.worsening ? 'warn' : 'info'}` }, icon('trendUp', 'icon big'),
+        h('p', { class: 'sub' }, `${tr.text}. ${tr.worsening === true ? (e.level === 'ok' ? 'Noch im Normbereich, aber die Richtung ist ungünstig – beim nächsten Arztbesuch ansprechen.' : 'Die Entwicklung geht in die ungünstige Richtung – ärztlich besprechen.') : tr.worsening === false ? 'Die Entwicklung geht in eine günstige Richtung.' : ''}`)) : null,
+      s.points.length > 1 ? card(h('div', { class: 'card-title' }, 'Verlauf'), trendChart(s.points, p, dec, { meds, target: e.target?.range ?? null })) : null,
+      e.value !== null && (!a || !a.vital || ['bp_sys', 'bp_dia', 'weight', 'pulse', 'waist'].includes(analyteId)) ? section(null,
+        navRow([icon('target', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, target ? 'Persönlichen Zielwert ändern' : 'Persönlichen Zielwert festlegen'),
+          h('div', { class: 'caption' }, target ? `Ziel ${formatTarget(target, dec)} ${e.unit}${target.note ? ' · ' + target.note : ''}` : 'Z. B. ein strengeres LDL-Ziel, wenn die Ärztin oder der Arzt es so festgelegt hat'))], () => navigate(targetForm(p.id, analyteId)))) : null,
       a ? card(h('div', { class: 'card-title' }, 'Was bedeutet der Wert?'), h('p', { class: 'sub' }, a.about),
         a.high && e.direction !== 'high' ? h('p', { class: 'note' }, h('strong', null, 'Zu hoch: '), a.high) : null,
         a.low && e.direction !== 'low' ? h('p', { class: 'note' }, h('strong', null, 'Zu niedrig: '), a.low) : null) : null,
@@ -147,6 +160,9 @@ export const reportPage = (personId: string, key: string): Page => ({
         h('p', { class: 'note' }, `${items.length} Werte: ${okCount} im Normbereich${bad.length ? `, ${bad.length} auffällig` : ''}${items.length - okCount - bad.length ? `, ${items.length - okCount - bad.length} mit Hinweis` : ''}.`)),
       bad.length ? section('Auffällig', ...bad.map((x) => reportItem(x.m, x.e, p))) : h('div', { class: 'banner ok' }, icon('checkCircle', 'icon big'), h('div', { class: 'strong' }, 'Alle Werte unauffällig')),
       ...cats.map((c) => section(c, ...items.filter((x) => (analyte(x.m.analyteId)?.category ?? 'Weitere Werte') === c).map((x) => reportItem(x.m, x.e, p)))),
+      section('Original-Befund', ...store.list<DocumentMeta>('documents').filter((d) => d.personId === p.id && d.date === r.date).map(docRow),
+        h('button', { class: 'row link', onclick: () => void addDocument({ personId: p.id, date: r.date, category: 'befund', title: `Laborbefund${r.source ? ' ' + r.source : ''} ${formatDE(r.date)}` }) },
+          icon('camera', 'icon accent'), ' Foto oder PDF des Befunds ablegen')),
       h('button', { class: 'secondary danger', onclick: async () => {
         if (!confirmDelete(`Den Befund vom ${formatDE(r.date)} mit ${items.length} Werten`)) return;
         await store.upsertMany('measurements', [], r.items.filter((m) => m.analyteId !== 'bmi').map((m) => m.id));
@@ -399,6 +415,49 @@ export function measurementForm(m: Measurement): Page {
     if (!v || !ref) { error = 'Wert oder Referenzbereich nicht lesbar.'; refresh(); return; }
     await store.upsert<Measurement>('measurements', { ...m, date: r.date, unit: r.unit || undefined, value: undefined, qualifier: undefined, text: undefined, refLow: undefined, refHigh: undefined,
       ...v, ...ref, source: r.source.trim() || undefined, note: r.note.trim() || undefined });
+    back();
+  }
+}
+
+// ---------- Persönlicher Zielwert ----------
+
+export function targetForm(personId: string, analyteId: string): Page {
+  const p0 = store.person(personId);
+  const cur: Target = p0?.targets?.[analyteId] ?? {};
+  const a = analyte(analyteId);
+  const unit = a?.unit ?? seriesOf(p0!, store.data!).find((s) => s.analyteId === analyteId)?.evaluation.unit ?? '';
+  const d = { low: cur.low !== undefined ? String(cur.low).replace('.', ',') : '', high: cur.high !== undefined ? String(cur.high).replace('.', ',') : '', note: cur.note ?? '' };
+  let error = '';
+  return {
+    id: 'target', title: 'Zielwert',
+    render() {
+      return h('div', { class: 'page stack' },
+        card(h('div', { class: 'card-title' }, `${a?.name ?? analyteId.replace(/^custom:/, '')} – persönlicher Zielwert`),
+          h('p', { class: 'small' }, 'Für manche Werte legt die Ärztin oder der Arzt ein eigenes Ziel fest, z. B. LDL-Cholesterin unter 70 mg/dl bei erhöhtem Herz-Kreislauf-Risiko. Ist ein Zielwert eingetragen, bewertet die App danach und zeigt ihn im Verlauf an.')),
+        card(h('div', { class: 'form' },
+          field(`Höchstens (${unit})`, textInput(d.high, (v) => { d.high = v; }, { inputmode: 'decimal', placeholder: 'z. B. 70' })),
+          field(`Mindestens (${unit}, optional)`, textInput(d.low, (v) => { d.low = v; }, { inputmode: 'decimal', placeholder: 'leer lassen, wenn nur eine Obergrenze gilt' })),
+          field('Festgelegt von / Notiz (optional)', textInput(d.note, (v) => { d.note = v; }, { placeholder: 'z. B. Dr. Muster, 03/2026' })))),
+        error ? h('p', { class: 'error' }, error) : null,
+        h('button', { class: 'primary', onclick: save }, 'Speichern'),
+        cur.low !== undefined || cur.high !== undefined ? h('button', { class: 'secondary danger', onclick: () => setTarget(undefined) }, icon('trash'), ' Zielwert entfernen') : null,
+        h('p', { class: 'caption pad' }, 'Zielwerte gelten für die Person und werden beim Austausch mit dem anderen iPhone übertragen.'));
+    },
+  };
+  async function save() {
+    const low = d.low.trim() ? parseNumber(d.low) : undefined, high = d.high.trim() ? parseNumber(d.high) : undefined;
+    if (low === null || high === null) { error = 'Bitte Zahlen eingeben, z. B. „70“ oder „5,5“.'; refresh(); return; }
+    if (low === undefined && high === undefined) { error = 'Bitte mindestens eine Grenze angeben.'; refresh(); return; }
+    if (low !== undefined && high !== undefined && low >= high) { error = '„Mindestens“ muss kleiner als „Höchstens“ sein.'; refresh(); return; }
+    await setTarget({ low, high, note: d.note.trim() || undefined });
+  }
+  async function setTarget(t: Target | undefined) {
+    const p = store.person(personId);
+    if (!p) return;
+    const targets = { ...(p.targets ?? {}) };
+    if (t) targets[analyteId] = t; else delete targets[analyteId];
+    await store.upsert<Person>('persons', { ...p, targets: Object.keys(targets).length ? targets : undefined });
+    flash(t ? 'Zielwert gespeichert' : 'Zielwert entfernt');
     back();
   }
 }

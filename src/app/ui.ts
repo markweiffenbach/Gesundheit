@@ -134,3 +134,48 @@ export function flash(text: string) {
   document.body.append(el);
   setTimeout(() => el.remove(), 2200);
 }
+
+// ---------- Dateien teilen & sichern ----------
+
+/** Teilen-Menü (AirDrop, In Dateien sichern …); ohne Teilen-Funktion als Download. */
+export async function shareFile(file: File, title: string): Promise<'shared' | 'cancelled' | 'downloaded'> {
+  if (navigator.canShare?.({ files: [file] })) {
+    externalUI.since = Date.now();
+    try { await navigator.share({ files: [file], title }); return 'shared'; }
+    catch (e) { if (e instanceof DOMException && e.name === 'AbortError') return 'cancelled'; throw e; }
+    finally { externalUI.since = 0; }
+  }
+  downloadFile(file);
+  return 'downloaded';
+}
+
+export function downloadFile(file: File) {
+  const url = URL.createObjectURL(file);
+  const a = h('a', { href: url, download: file.name }) as HTMLAnchorElement;
+  externalUI.since = Date.now();
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => { URL.revokeObjectURL(url); externalUI.since = 0; }, 30_000);
+}
+
+export function toggleRow(label: string, detail: string | null, checked: boolean, onchange: (on: boolean) => void): HTMLElement {
+  return h('label', { class: 'row toggle-row' },
+    h('div', { class: 'grow' }, h('div', { class: 'row-title' }, label), detail ? h('div', { class: 'caption' }, detail) : null),
+    h('input', { type: 'checkbox', class: 'toggle', checked, onchange: (e: Event) => onchange((e.target as HTMLInputElement).checked) }));
+}
+
+export function textArea(value: string | undefined, oninput: (v: string) => void, attrs: Record<string, unknown> = {}): HTMLTextAreaElement {
+  const t = h('textarea', { class: 'text', rows: 3, oninput: (e: Event) => oninput((e.target as HTMLTextAreaElement).value), ...attrs }) as HTMLTextAreaElement;
+  t.value = value ?? '';
+  return t;
+}
+
+// ---------- Vorschau-Adressen (Blob-URLs) ----------
+// Entschlüsselte Dokumente werden nur als kurzlebige Blob-Adressen angezeigt und beim Sperren freigegeben.
+const urls = new Set<string>();
+export function objectURL(bytes: Uint8Array, mime: string): string {
+  const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mime }));
+  urls.add(url);
+  return url;
+}
+export function revokeURL(url: string | null | undefined) { if (url) { URL.revokeObjectURL(url); urls.delete(url); } }
+export function revokeAllURLs() { for (const u of urls) URL.revokeObjectURL(u); urls.clear(); }

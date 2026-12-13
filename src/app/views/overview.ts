@@ -2,7 +2,7 @@
 import { checkupStatus } from '../../core/checkups';
 import { ageOn, formatDE, relative } from '../../core/dates';
 import { formatValue } from '../../core/analytes';
-import type { Checkup, Person, Vaccination } from '../../core/model';
+import type { Checkup, Condition, Medication, Person, Vaccination, Visit } from '../../core/model';
 import { Todo, reportsOf, seriesOf, todosOf } from '../../core/summary';
 import { vaccinationStatus } from '../../core/vaccines';
 import { h, icon } from '../dom';
@@ -13,16 +13,27 @@ import { exchangePage, personForm } from './data';
 import { excelPage } from './excel';
 import { diseasePage, vaccinationForm } from './vaccines';
 import { addValuesMenu, analytePage } from './values';
+import { isActiveCondition, isCurrentMed, visitForm } from './records';
 
 export const overviewPage = (): Page => ({
   id: 'overview', title: 'Gesundheit', large: true,
   render() {
     const persons = store.persons;
     if (!persons.length) return welcome();
-    return h('div', { class: 'page stack' }, ...persons.map(personCard),
+    return h('div', { class: 'page stack' }, backupBanner(), ...persons.map(personCard),
       h('p', { class: 'caption pad' }, 'Die App wertet eure Einträge nach allgemeinen Empfehlungen aus (STIKO, Früherkennungsprogramme, übliche Referenzbereiche). Sie ersetzt keine ärztliche Beratung.'));
   },
 });
+
+/** Erinnerung an die Sicherung: Ohne Sicherung wären die Daten beim Löschen der App oder Verlust des iPhones weg. */
+function backupBanner(): HTMLElement | null {
+  if (!store.backupDue()) return null;
+  const days = store.daysSinceBackup();
+  return h('button', { class: 'banner warn backup-banner', onclick: () => navigate(exchangePage()) }, icon('archive', 'icon big'),
+    h('div', { class: 'grow' }, h('div', { class: 'strong' }, days === null ? 'Noch keine Sicherung' : `Letzte Sicherung vor ${days} Tagen`),
+      h('p', { class: 'sub' }, 'Die Daten liegen nur auf diesem iPhone. Jetzt eine verschlüsselte Sicherung per AirDrop ans andere iPhone senden oder in „Dateien“ sichern.')),
+    icon('back', 'icon chevron'));
+}
 
 function welcome(): HTMLElement {
   return h('div', { class: 'page stack' },
@@ -63,12 +74,24 @@ function personCard(p: Person): HTMLElement {
       tile('Vorsorge', chk.length ? String(chk.length - chkOpen) + '/' + chk.length : '–', chkOpen ? `${chkOpen} offen` : 'alles erledigt', chkOpen ? 'warn' : 'ok', 'stethoscope', () => { store.select(p.id); switchTab('checkups'); }),
       tile('Blutwerte', reports.length ? formatDE(reports[0].date).replace(/\.(\d{2})(\d{2})$/, '.$2') : '–', reports.length ? (abnormal ? `${abnormal} auffällig` : 'unauffällig') : 'noch kein Befund', abnormal ? 'warn' : 'ok', 'drop', () => { store.select(p.id); switchTab('values'); })),
     vitals.length ? h('div', { class: 'vitals-line caption' }, icon('heart', 'icon tiny'), ' ', vitals.join(' · '), sys ? ` (${relative(sys.latest.date, t)})` : '') : null,
+    recordLine(p),
     todos.length ? section('Zu erledigen', ...todos.slice(0, 5).map((td) => todoRow(td, p, go)), todos.length > 5 ? h('div', { class: 'row caption' }, `… und ${todos.length - 5} weitere (siehe Reiter)`) : null)
       : h('div', { class: 'banner ok' }, icon('checkCircle', 'icon big'), h('div', { class: 'strong' }, 'Nichts zu erledigen')),
     h('div', { class: 'chips' },
       h('button', { class: 'pill', onclick: () => go(vaccinationForm({ personId: p.id })) }, '+ Impfung'),
       h('button', { class: 'pill', onclick: () => { store.select(p.id); addValuesMenu(p.id); } }, '+ Werte'),
       h('button', { class: 'pill', onclick: () => go(checkupForm({ personId: p.id })) }, '+ Vorsorge')));
+}
+
+/** Allergien und aktuelle Medikamente in einer Zeile – führt zur Akte. */
+function recordLine(p: Person): HTMLElement | null {
+  const t = today();
+  const allergies = store.list<Condition>('conditions').filter((c) => c.personId === p.id && c.kind === 'allergie' && isActiveCondition(c, t));
+  const meds = store.list<Medication>('medications').filter((m) => m.personId === p.id && isCurrentMed(m, t));
+  if (!allergies.length && !meds.length) return null;
+  return h('button', { class: 'record-line', onclick: () => { store.select(p.id); switchTab('records'); } },
+    allergies.length ? h('span', { class: 'warn-text' }, icon('allergy', 'icon tiny'), ` Allergie: ${allergies.map((c) => c.name).join(', ')}`) : null,
+    meds.length ? h('span', { class: 'caption' }, icon('pill', 'icon tiny'), ` ${meds.map((m) => m.name).join(', ')}`) : null);
 }
 
 function tile(label: string, value: string, detail: string, level: 'ok' | 'warn', iconName: string, onclick: () => void): HTMLElement {
@@ -79,9 +102,15 @@ function tile(label: string, value: string, detail: string, level: 'ok' | 'warn'
 }
 
 function todoRow(t: Todo, p: Person, go: (page: Page) => void): HTMLElement {
-  const kind = t.kind === 'impfung' ? 'syringe' : t.kind === 'vorsorge' ? 'stethoscope' : 'drop';
-  const page = t.kind === 'impfung' ? diseasePage(p.id, t.ref) : t.kind === 'vorsorge' ? checkupPage(p.id, t.ref) : analytePage(p.id, t.ref);
-  return navRow([icon(kind, 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, t.title), h('div', { class: 'caption' }, t.detail)), badge(t.level)], () => go(page));
+  const kind = { impfung: 'syringe', vorsorge: 'stethoscope', wert: 'drop', trend: 'trendUp', termin: 'calendar' }[t.kind];
+  const open = () => {
+    if (t.kind === 'impfung') return diseasePage(p.id, t.ref);
+    if (t.kind === 'vorsorge') return checkupPage(p.id, t.ref);
+    if (t.kind === 'termin') { const v = store.list<Visit>('visits').find((x) => x.id === t.ref); return v ? visitForm(v) : null; }
+    return analytePage(p.id, t.ref);
+  };
+  const label = t.kind === 'trend' ? 'Trend' : t.kind === 'termin' ? 'Termin' : undefined;
+  return navRow([icon(kind, 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, t.title), h('div', { class: 'caption' }, t.detail)), badge(t.kind === 'termin' ? 'later' : t.level, label)], () => { const pg = open(); if (pg) go(pg); });
 }
 
 let tabSwitcher: (tab: string) => void = () => {};

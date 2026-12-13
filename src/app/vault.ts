@@ -224,6 +224,12 @@ export class Vault {
 
   async remove(name: string) { await idb('readwrite', (s) => s.delete('data:' + name)); }
 
+  /** Namen aller gespeicherten Einträge mit diesem Anfang (z. B. „file:“). */
+  async names(prefix: string): Promise<string[]> {
+    const keys = await idb<IDBValidKey[]>('readonly', (s) => s.getAllKeys());
+    return keys.map(String).filter((k) => k.startsWith('data:' + prefix)).map((k) => k.slice(5));
+  }
+
   /** Löscht alle Daten und Schlüssel. */
   async wipe() {
     this.lock();
