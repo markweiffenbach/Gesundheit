@@ -242,11 +242,37 @@ async function resetProgramFiles() {
   } finally { location.reload(); }
 }
 
+// ---------- Neue Version ----------
+
+/**
+ * Offline-Zwischenspeicher einrichten und neue Versionen sofort holen: Die App prüft beim Start und jedes Mal, wenn sie
+ * wieder in den Vordergrund kommt, ob es eine neue Version gibt. Ist sie geladen, wird die Seite neu geladen – im
+ * gesperrten Zustand sofort, im entsperrten Zustand erst nach einem Tipp auf „Neu laden“ (damit nichts verloren geht).
+ */
+function watchForUpdates() {
+  const sw = navigator.serviceWorker;
+  // Beim allerersten Start übernimmt der Service Worker die Seite – das ist keine neue Version
+  let firstInstall = !sw.controller;
+  let reloading = false;
+  sw.register('./sw.js', { scope: './', updateViaCache: 'none' }).then((reg) => {
+    const check = () => { if (document.visibilityState === 'visible') reg.update().catch(() => { /* offline */ }); };
+    document.addEventListener('visibilitychange', check);
+  }).catch(() => { /* ohne Offline-Cache weiter */ });
+  sw.addEventListener('controllerchange', () => {
+    if (firstInstall) { firstInstall = false; return; }
+    if (reloading) return;
+    if (screen !== 'app') { reloading = true; location.reload(); return; }
+    if (document.querySelector('.update-toast')) return;
+    document.body.append(h('div', { class: 'toast update-toast', role: 'status' }, 'Neue Version verfügbar',
+      h('button', { onclick: () => { reloading = true; location.reload(); } }, 'Neu laden')));
+  });
+}
+
 async function boot() {
   unshield();
   render();
   // Offline-Zwischenspeicher im Hintergrund einrichten – der Start wartet nicht darauf
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => { /* ohne Offline-Cache weiter */ });
+  if ('serviceWorker' in navigator) watchForUpdates();
   try {
     const setUp = await withTimeout(store.vault.isSetUp(), 8000, 'Der Gerätespeicher (IndexedDB) antwortet nicht. Bitte die App schließen und neu öffnen; im privaten Surfen ist die App nicht nutzbar.');
     screen = setUp ? 'locked' : 'setup';
