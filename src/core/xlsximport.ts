@@ -15,6 +15,9 @@ import { COLLECTIONS } from './model';
 import type { Checkup, Collection, Condition, HealthData, Indication, Measurement, Medication, Person, Rec, Sex, Vaccination, Visit } from './model';
 import { product as productById } from './vaccines';
 import { XLSXError, XLSXPackage, parseSheet } from './xlsx';
+import { ROWS, nameLookup } from './xlsxexport';
+import type { XCell } from './xlsxwrite';
+import { excelSerial } from './xlsxwrite';
 
 export type CellValue = string | number | boolean | null;
 export interface Table { name: string; rows: CellValue[][] }
@@ -314,14 +317,33 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     return `xl-${prefix}-` + stableHash(n > 1 ? `${key}#${n}` : key);
   };
   const fresh = perCollection<Draft<Rec>[]>(() => []);
+  // Aus der App gesicherte Datei (mit ID-Spalte): Das Blatt ist vollständig – fehlende Zeilen wurden in Excel gelöscht
+  const complete = new Set<Kind>();
+  const usedIds = new Set<string>();
+  /** Zeilen mit ID aus der Datei – zum Vergleich mit dem, was die App für diesen Eintrag schreiben würde. */
+  const fileRows = new Map<string, Map<string, string>>();
+  /** ID aus der Datei, sonst die abgeleitete (eine kopierte Zeile mit doppelter ID wird neu angelegt). */
+  const givenId = (t: Table, start: number, H: Header, row: CellValue[], derived: string) => {
+    const given = H.id !== undefined ? String(row[H.id] ?? '').trim() : '';
+    const id = given && !usedIds.has(given) ? given : derived;
+    usedIds.add(id);
+    if (id === given) {
+      const cells = new Map<string, string>();
+      (t.rows[start - 1] ?? []).forEach((h, i) => { const k = norm(text(h)); if (k && !cells.has(k)) cells.set(k, cellKey(row[i])); });
+      fileRows.set(id, cells);
+    }
+    return id;
+  };
 
   for (const t of byKind('vaccinations')) {
     sheets.push('vaccinations');
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^person|^name/.test(h)) return 'person';
       if (/^datum|^impfdatum/.test(h)) return 'date';
       if (/impfstoff|handelsname|praeparat/.test(h)) return h.includes('charge') ? 'productCharge' : 'product';
       if (/charge|^ch b|chargen/.test(h)) return 'batch';
+      if (/^vorlage/.test(h)) return 'template';
       if (/gegen|krankheit|^impfung$/.test(h)) return 'against';
       if (/arzt|aerzt|praxis|^ort/.test(h)) return 'doctor';
       if (/hinweis|notiz|bemerkung|kommentar/.test(h)) return 'note';
@@ -329,6 +351,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }, ['person', 'date']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Datum“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    if (H.id !== undefined) complete.add(sheetKind(t.name)!);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r];
       if (!row.some((v) => v !== undefined && v !== null)) continue;
@@ -345,9 +368,13 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       }
       const against = text(row[H.against]);
       if (!against && !productName) { warnings.push(`${where}: weder „Impfung gegen“ noch Impfstoff angegeben – Zeile übersprungen.`); continue; }
-      const { productId, components } = matchVaccine(against, productName);
+      // Vorlage aus der App (Spalte „Vorlage“), sonst aus „Impfung gegen“ und Impfstoff bestimmen
+      const tplId = text(row[H.template]).toLowerCase();
+      const tpl = tplId === 'other' ? { productId: 'other', components: ['sonstige'] }
+        : tplId && productById(tplId) ? { productId: tplId, components: [...productById(tplId)!.components] } : null;
+      const { productId, components } = tpl ?? matchVaccine(against, productName);
       const v: Draft<Vaccination> = {
-        id: idFor('v', `${norm(p.name)}|${date}|${productId}|${norm(productName || against)}`),
+        id: givenId(t, start, H, row, idFor('v', `${norm(p.name)}|${date}|${productId}|${norm(productName || against)}`)),
         personId: p.id, date, productId, components,
         product: productId === 'other' ? (productName || against) : productName || undefined,
         batch: batch || undefined, doctor: text(row[H.doctor]) || undefined, note: text(row[H.note]) || undefined,
@@ -360,6 +387,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   for (const t of byKind('measurements')) {
     sheets.push('measurements');
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^person|^name$/.test(h)) return 'person';
       if (/^datum|abnahme/.test(h)) return 'date';
       if (/(referenz|norm).*(von|min|unten|untere)|^von$|^min/.test(h)) return 'refLow';
@@ -374,6 +402,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }, ['person', 'date', 'name']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“, „Datum“ und „Wert“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    if (H.id !== undefined) complete.add(sheetKind(t.name)!);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r];
       if (!row.some((v) => v !== undefined && v !== null)) continue;
@@ -400,7 +429,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       const analyteId = a ? a.id : customId(name);
       const source = text(row[H.source]) || undefined;
       const m: Draft<Measurement> = {
-        id: idFor('m', `${norm(p.name)}|${date}|${analyteId}`),
+        id: givenId(t, start, H, row, idFor('m', `${norm(p.name)}|${date}|${analyteId}`)),
         personId: p.id, date, analyteId, customName: a ? undefined : name.trim(),
         value: parsed.value, qualifier: parsed.qualifier, text: parsed.text, unit,
         refLow, refHigh, source,
@@ -415,6 +444,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   for (const t of byKind('checkups')) {
     sheets.push('checkups');
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^person|^name$/.test(h)) return 'person';
       if (/naechste|naechster|termin|faellig|wiedervorstellung/.test(h)) return 'nextDue';
       if (/^datum/.test(h)) return 'date';
@@ -425,6 +455,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }, ['person', 'date', 'type']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“, „Datum“ und „Untersuchung“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    if (H.id !== undefined) complete.add(sheetKind(t.name)!);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r];
       if (!row.some((v) => v !== undefined && v !== null)) continue;
@@ -439,7 +470,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       const nextDue = H.nextDue !== undefined && row[H.nextDue] !== undefined ? cellDate(row[H.nextDue]) : null;
       if (H.nextDue !== undefined && row[H.nextDue] !== undefined && !nextDue) warnings.push(`${where}: nächster Termin „${text(row[H.nextDue])}“ nicht erkannt.`);
       fresh.checkups.push({
-        id: idFor('c', `${norm(p.name)}|${date}|${typeId}|${norm(name ?? '')}`),
+        id: givenId(t, start, H, row, idFor('c', `${norm(p.name)}|${date}|${typeId}|${norm(name ?? '')}`)),
         personId: p.id, date, typeId, name, result: text(row[H.result]) || undefined, nextDue: nextDue ?? undefined, note: text(row[H.note]) || undefined,
       } as Draft<Checkup>);
     }
@@ -449,6 +480,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   for (const t of byKind('medications')) {
     sheets.push('medications');
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^person|^name$/.test(h)) return 'person';
       if (/medikament|wirkstoff|praeparat|arznei/.test(h)) return 'name';
       if (/dosis|dosierung|einnahme/.test(h)) return 'dose';
@@ -460,6 +492,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }, ['person', 'name']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Medikament“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    if (H.id !== undefined) complete.add(sheetKind(t.name)!);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r];
       if (!row.some((v) => v !== undefined && v !== null)) continue;
@@ -469,7 +502,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       if (!p || !name) { if (p) warnings.push(`${where}: kein Medikament angegeben – Zeile übersprungen.`); continue; }
       const from = optDate(row[H.start], where, 'Beginn'), to = optDate(row[H.end], where, 'Ende');
       fresh.medications.push({
-        id: idFor('m', `${norm(p.name)}|${norm(name)}|${from ?? ''}`), personId: p.id, name, dose: text(row[H.dose]) || undefined,
+        id: givenId(t, start, H, row, idFor('m', `${norm(p.name)}|${norm(name)}|${from ?? ''}`)), personId: p.id, name, dose: text(row[H.dose]) || undefined,
         reason: text(row[H.reason]) || undefined, start: from, end: to, note: text(row[H.note]) || undefined,
       } as Draft<Medication>);
     }
@@ -479,6 +512,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   for (const t of byKind('conditions')) {
     sheets.push('conditions');
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^person|^name$/.test(h)) return 'person';
       if (/^(art|typ)\b/.test(h)) return 'kind';
       if (/diagnose|erkrankung|allergie|bezeichnung/.test(h)) return 'name';
@@ -490,6 +524,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }, ['person', 'name']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Diagnose“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    if (H.id !== undefined) complete.add(sheetKind(t.name)!);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r];
       if (!row.some((v) => v !== undefined && v !== null)) continue;
@@ -500,7 +535,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       const kindText = norm(text(row[H.kind]));
       const kind = /allerg|unvertraeg/.test(kindText) || /allergie|unvertraeglichkeit/.test(norm(name)) ? 'allergie' : 'diagnose';
       fresh.conditions.push({
-        id: idFor('d', `${norm(p.name)}|${kind}|${norm(name)}`), personId: p.id, kind, name,
+        id: givenId(t, start, H, row, idFor('d', `${norm(p.name)}|${kind}|${norm(name)}`)), personId: p.id, kind, name,
         since: optDate(row[H.since], where, 'Seit'), until: optDate(row[H.until], where, 'Bis'),
         reaction: text(row[H.reaction]) || undefined, note: text(row[H.note]) || undefined,
       } as Draft<Condition>);
@@ -511,6 +546,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   for (const t of byKind('visits')) {
     sheets.push('visits');
     const found = findHeader(t.rows, (h) => {
+      if (/^id\b/.test(h)) return 'id';
       if (/^person|^name$/.test(h)) return 'person';
       if (/naechste|naechster|wiedervorstellung/.test(h)) return 'nextDate';
       if (/^datum/.test(h)) return 'date';
@@ -523,6 +559,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
     }, ['person', 'date']);
     if (!found) { warnings.push(`Blatt „${t.name}“: Spalten „Person“ und „Datum“ nicht gefunden.`); continue; }
     const { header: H, start } = found;
+    if (H.id !== undefined) complete.add(sheetKind(t.name)!);
     for (let r = start; r < t.rows.length; r++) {
       const row = t.rows[r];
       if (!row.some((v) => v !== undefined && v !== null)) continue;
@@ -533,7 +570,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       if (!date) { warnings.push(`${where}: Datum „${text(row[H.date])}“ nicht erkannt – Zeile übersprungen.`); continue; }
       const doctor = text(row[H.doctor]) || undefined;
       fresh.visits.push({
-        id: idFor('a', `${norm(p.name)}|${date}|${norm(doctor ?? '')}`), personId: p.id, date, doctor,
+        id: givenId(t, start, H, row, idFor('a', `${norm(p.name)}|${date}|${norm(doctor ?? '')}`)), personId: p.id, date, doctor,
         specialty: text(row[H.specialty]) || undefined, reason: text(row[H.reason]) || undefined, result: text(row[H.result]) || undefined,
         nextDate: optDate(row[H.nextDate], where, 'Nächster Termin'), note: text(row[H.note]) || undefined,
       } as Draft<Visit>);
@@ -541,6 +578,7 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
   }
 
   // ---- Mit vorhandenen Daten vergleichen ----
+  const nameOf = nameLookup(current);
   for (const p of touched.values()) {
     const existing = current.persons.find((x) => x.id === p.id && !x.deleted);
     if (!existing) { upserts.persons.push(p); stats.persons.added++; }
@@ -555,14 +593,60 @@ export function planImport(tables: Table[], current: HealthData): ImportPlan {
       seen.add(rec.id);
       const old = existing.get(rec.id);
       if (!old || old.deleted) { upserts[c].push(rec as Rec); stats[c].added++; }
-      else if (content(old) !== content(rec)) { upserts[c].push(rec as Rec); stats[c].updated++; }
+      else if (content(old) !== content(rec) && !sameRow(c, old, fileRows.get(rec.id), nameOf)) { upserts[c].push(rec as Rec); stats[c].updated++; }
       else stats[c].unchanged++;
     }
     for (const r of current[c] as Rec[]) {
-      if (!r.deleted && isImported(r.id) && !seen.has(r.id)) { removals[c].push(r.id); stats[c].removed++; }
+      if (!r.deleted && (isImported(r.id) || complete.has(c)) && !seen.has(r.id)) { removals[c].push(r.id); stats[c].removed++; }
     }
   }
   return { upserts, removals, stats, sheets, warnings, personNames: [...new Set([...touched.values()].map((p) => p.name))] };
+}
+
+/** Zelle als Vergleichstext: Zahlen ohne Rundungsrauschen, Datum als Excel-Seriennummer. */
+function cellKey(v: CellValue | XCell | undefined): string {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') return String(Math.round(v * 1e9) / 1e9);
+  if (typeof v === 'boolean') return v ? 'ja' : 'nein';
+  if (typeof v === 'string') return v.trim();
+  if ('date' in v) return String(excelSerial(v.date) ?? v.date);
+  return String(Math.round(v.money * 100) / 100);
+}
+
+/** Sieht die Zeile in der Datei genau so aus, wie die App diesen Eintrag schreiben würde? Dann wurde sie in Excel nicht geändert. */
+function sameRow(c: Collection, old: Rec, cells: Map<string, string> | undefined, nameOf: (id?: string) => string | undefined): boolean {
+  const def = ROWS[c as keyof typeof ROWS];
+  if (!cells || !def) return false;
+  const expected = def.row(old, nameOf);
+  return def.header.every((h, i) => (cells.get(norm(h)) ?? '') === cellKey(expected[i]));
+}
+
+/** Datensätze, die seit `since` in der App geändert, angelegt oder gelöscht wurden und die der Import überschreiben oder entfernen würde. */
+export function overwrittenSince(plan: ImportPlan, current: HealthData, since: number): string[] {
+  const out: string[] = [];
+  const nameOf = nameLookup(current);
+  const SHEET: Record<Collection, string> = {
+    persons: 'Person', vaccinations: 'Impfung', measurements: 'Wert', checkups: 'Vorsorge', medications: 'Medikament', conditions: 'Diagnose', visits: 'Arztbesuch', documents: 'Dokument',
+  };
+  const label = (c: Collection, r: Rec): string => {
+    if (c === 'persons') return `Person ${(r as Person).name}`;
+    const def = ROWS[c as keyof typeof ROWS];
+    const cells = def ? def.row(r, nameOf) : [];
+    const what = [cells[2], cells[1]].map((x) => (x && typeof x === 'object' && 'date' in x ? x.date.split('-').reverse().join('.') : x)).filter(Boolean).join(', ');
+    return `${SHEET[c]}${what ? ` ${what}` : ''} (${nameOf((r as unknown as { personId?: string }).personId) ?? '?'})`;
+  };
+  for (const c of COLLECTIONS) {
+    const list = current[c] as Rec[];
+    for (const rec of plan.upserts[c]) {
+      const old = list.find((r) => r.id === rec.id);
+      if (old && old.updatedAt > since) out.push(old.deleted ? `${label(c, rec)} – in der App gelöscht, käme zurück` : `${label(c, old)} – in der App geändert`);
+    }
+    for (const id of plan.removals[c]) {
+      const old = list.find((r) => r.id === id);
+      if (old && old.updatedAt > since) out.push(`${label(c, old)} – in der App angelegt oder geändert, würde entfernt`);
+    }
+  }
+  return out;
 }
 
 export const hasChanges = (plan: ImportPlan) =>

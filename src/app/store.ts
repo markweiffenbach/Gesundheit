@@ -14,6 +14,8 @@ export interface Prefs {
   backupDays?: number;
   /** Kalender-Export ohne Gesundheitsdetails im Titel */
   calendarNeutral?: boolean;
+  /** Zuletzt mit der Excel-Datei abgeglichen (übernommen oder als Excel gesichert) */
+  lastExcelSync?: number;
 }
 export const DEFAULT_BACKUP_DAYS = 30;
 const fileKey = (id: string) => 'file:' + id;

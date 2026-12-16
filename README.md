@@ -23,6 +23,14 @@ Die App zeigt vorher, was neu, geändert oder entfernt wird. Jede Zeile bekommt 
 Doppelungen, in der Datei gelöschte Zeilen verschwinden auch in der App, direkt in der App erfasste Einträge bleiben unberührt
 (`src/core/xlsximport.ts`). Die Datei wird nur auf dem iPhone gelesen.
 
+**Excel-Export (Excel als Datenbank):** *Daten → Excel-Datei übernehmen oder sichern → Als Excel-Datei sichern* schreibt Personen,
+Impfungen, Blutwerte, Vorsorge, Medikamente, Diagnosen und Arztbesuche als `Gesundheit.xlsx` im selben Aufbau wie der Import
+(`src/core/xlsxexport.ts`, `src/core/xlsxwrite.ts`). Die Spalte „ID (nicht ändern)“ verbindet jede Zeile mit dem Eintrag in der App;
+bei einer solchen Datei gilt das Blatt als vollständig, in Excel gelöschte Zeilen werden beim Übernehmen auch in der App entfernt.
+Eine Zeile, die genau so aussieht, wie die App sie schreiben würde, gilt als unverändert. Vor dem Übernehmen warnt die App, wenn
+seit dem letzten Abgleich in der App bearbeitete Einträge überschrieben oder entfernt würden. Dokumente und Zielwerte bleiben nur
+in der App.
+
 **Bewertung:** Steht ein Referenzbereich auf dem Befund, nutzt die App diesen; sonst übliche Richtwerte (`src/core/analytes.ts`).
 Für Blutdruck, Blutzucker, HbA1c, Cholesterin, Vitamin D, eGFR, BMI gelten medizinische Stufen. Gängige Einheiten werden
 umgerechnet (z. B. mmol/l ↔ mg/dl). Ein persönlicher Zielwert geht vor. Impfregeln: `src/core/vaccines.ts`, Vorsorge: `src/core/checkups.ts`,

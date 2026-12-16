@@ -10,7 +10,8 @@ import { vaccinationStatus } from '../src/core/vaccines';
 import { checkupStatus } from '../src/core/checkups';
 import { todosOf } from '../src/core/summary';
 import { readFileSync } from 'node:fs';
-import { cellDate, matchVaccine, planImport, readTables } from '../src/core/xlsximport';
+import { cellDate, matchVaccine, overwrittenSince, planImport, readTables } from '../src/core/xlsximport';
+import { exportXlsx } from '../src/core/xlsxexport';
 import { seriesOf } from '../src/core/summary';
 import { detectTrend } from '../src/core/trends';
 import { travelCheck } from '../src/core/travel';
@@ -353,6 +354,46 @@ test('Excel-Import: Medikamente, Diagnosen, Arztbesuche', () => {
   assert.ok(plan.warnings.some((w) => w.includes('2019')));
   assert.equal((plan.upserts.visits[0] as any).nextDate, '2026-11-12');
   assert.equal(plan.stats.persons.added, 1);
+});
+
+test('Excel-Export: zurück übernehmen ohne Änderungen, Löschen und Überschreiben erkennen', async () => {
+  const bytes = new Uint8Array(readFileSync(new URL('./tests/fixtures/beispiel.xlsx', import.meta.url)));
+  const data: HealthData = emptyData();
+  const plan = planImport(await readTables(bytes), data);
+  for (const c of ['persons', 'vaccinations', 'measurements', 'checkups', 'medications', 'conditions', 'visits'] as const) {
+    (data[c] as unknown[]).push(...plan.upserts[c].map((r) => ({ ...r, updatedAt: 1 })));
+  }
+  const ben = data.persons[0];
+  // In der App eingetragen: Impfung mit Teilkomponenten, Wert mit „<“, Text-Ergebnis, Allergie mit „allergie“ im Namen als Diagnose, Arztbesuch
+  data.vaccinations.push({ id: 'v1', updatedAt: 1, personId: ben.id, date: '2025-10-01', productId: 'flu', components: ['influenza'], product: 'Efluelda', batch: 'X12' });
+  data.vaccinations.push({ id: 'v2', updatedAt: 1, personId: ben.id, date: '2024-05-01', productId: 'other', components: ['sonstige'], product: 'Erfundenimpfung', note: 'Test & <x>' });
+  data.measurements.push({ id: 'm1', updatedAt: 1, personId: ben.id, date: '2026-02-01', analyteId: 'crp', value: 0.5, qualifier: '<', unit: 'mg/l', batchId: 'b1' });
+  data.measurements.push({ id: 'm2', updatedAt: 1, personId: ben.id, date: '2026-02-01', analyteId: 'custom:Testwert', customName: 'Testwert', text: 'negativ', batchId: 'b1' });
+  data.conditions.push({ id: 'c1', updatedAt: 1, personId: ben.id, kind: 'diagnose', name: 'Allergie-Abklärung' });
+  data.visits.push({ id: 'a1', updatedAt: 1, personId: ben.id, date: '2026-03-01', doctor: 'Dr. Erfunden', nextDate: '2026-09-01' });
+  const tables = await readTables(exportXlsx(data, '2026-12-16'));
+  const back = planImport(tables, data);
+  for (const c of ['persons', 'vaccinations', 'measurements', 'checkups', 'medications', 'conditions', 'visits'] as const) {
+    assert.equal(back.upserts[c].length + back.removals[c].length, 0, `${c}: ${JSON.stringify(back.upserts[c])} ${back.removals[c]}`);
+  }
+  // In Excel geändert: Charge der Grippeimpfung → wird aktualisiert, Vorlage bleibt
+  const imp = tables.find((t) => t.name === 'Impfungen')!;
+  const h = imp.rows[0].map(String);
+  const row = imp.rows.find((r) => r.includes('v1'))!;
+  row[h.indexOf('Charge')] = 'Y99';
+  const upd = planImport(tables, data);
+  assert.equal(upd.upserts.vaccinations.length, 1);
+  const v1 = upd.upserts.vaccinations[0] as Vaccination;
+  assert.deepEqual([v1.productId, v1.batch, v1.components], ['flu', 'Y99', ['influenza']]);
+  // Zeile in Excel gelöscht → wird entfernt
+  const besuche = tables.find((t) => t.name === 'Arztbesuche')!;
+  besuche.rows = besuche.rows.filter((r) => !r.includes('a1'));
+  assert.deepEqual(planImport(tables, data).removals.visits, ['a1']);
+  // Inzwischen in der App geändert → Warnung
+  const changed = { ...data, visits: data.visits.map((v) => (v.id === 'a1' ? { ...v, updatedAt: 500 } : v)) };
+  const warn = overwrittenSince(planImport(tables, changed), changed, 100);
+  assert.equal(warn.length, 1);
+  assert.match(warn[0], /^Arztbesuch Dr\. Erfunden, 01\.03\.2026 \(.+\) – in der App angelegt oder geändert, würde entfernt$/);
 });
 
 let failed = 0;

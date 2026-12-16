@@ -393,3 +393,4 @@ textarea.text { resize: vertical; font-size: 14px; line-height: 1.4; }
 /* Hinweis auf eine neue Version */
 .update-toast { z-index: 90; }
 .update-toast button { background: none; border: 0; color: #0a84ff; font: inherit; font-weight: 600; padding: 0 0 0 4px; cursor: pointer; }
+.banner ul { padding-left: 18px; margin: 4px 0; }
