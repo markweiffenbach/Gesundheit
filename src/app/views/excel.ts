@@ -3,7 +3,7 @@ import { COLLECTIONS, Collection } from '../../core/model';
 import { formatDE, todayISO } from '../../core/dates';
 import { exportXlsx } from '../../core/xlsxexport';
 import { CollectionStats, ImportPlan, hasChanges, overwrittenSince, planImport, readTables } from '../../core/xlsximport';
-import { XLSX_MIME } from '../../core/xlsxwrite';
+import { XLSX_MIME } from '../../shared/xlsxwrite';
 import { h, icon } from '../dom';
 import { message, store } from '../store';
 import { Page, back, card, flash, pickFile, refresh, section, shareFile } from '../ui';

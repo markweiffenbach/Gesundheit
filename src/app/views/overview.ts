@@ -40,7 +40,7 @@ function welcome(): HTMLElement {
     card(h('div', { class: 'lock-hero' }, icon('heart', 'icon hero')),
       h('h2', { class: 'center' }, 'Willkommen'),
       h('p', { class: 'sub center' }, 'Hier sammelt ihr Impfungen, Blutwerte, Messwerte und Vorsorgetermine – verschlüsselt nur auf diesem iPhone.')),
-    h('button', { class: 'primary', onclick: () => navigate(personForm({ name: 'Mark' })) }, icon('plus'), ' Erste Person anlegen'),
+    h('button', { class: 'primary', onclick: () => navigate(personForm({})) }, icon('plus'), ' Erste Person anlegen'),
     h('button', { class: 'secondary', onclick: () => navigate(excelPage()) }, icon('download'), ' Aus Excel-Datei übernehmen'),
     h('button', { class: 'secondary', onclick: () => navigate(exchangePage()) }, icon('sync'), ' Daten vom anderen iPhone übernehmen'),
     h('p', { class: 'caption pad' }, 'Liegen eure Daten schon in einer Excel-Datei (z. B. „Gesundheit.xlsx“ in Google Drive), übernehmt sie direkt. Sind auf dem anderen iPhone schon Daten erfasst: dort unter „Daten → Austausch“ die Datei per AirDrop senden und hier übernehmen.'));

@@ -20,7 +20,7 @@ export const today = (): ISODate => todayISO();
 
 type Kid = Node | string | null | false | undefined;
 export function section(title: string | null, ...children: Kid[]): HTMLElement {
-  return h('section', { class: 'group' }, title ? h('h3', { class: 'group-title' }, title) : null, h('div', { class: 'group-body' }, ...children));
+  return h('section', { class: 'group' }, title ? h('h2', { class: 'group-title' }, title) : null, h('div', { class: 'group-body' }, ...children));
 }
 export function card(...children: Kid[]): HTMLElement { return h('div', { class: 'card' }, ...children); }
 export function row(label: string, value: string | Node, cls = ''): HTMLElement {

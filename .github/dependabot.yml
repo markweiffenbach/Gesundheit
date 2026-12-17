@@ -1,0 +1,17 @@
+# Monatlich nach neuen Versionen der Abhängigkeiten schauen (gebündelt in einem Vorschlag).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      alle:
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      alle:
+        patterns: ['*']

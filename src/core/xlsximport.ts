@@ -16,8 +16,8 @@ import type { Checkup, Collection, Condition, HealthData, Indication, Measuremen
 import { product as productById } from './vaccines';
 import { XLSXError, XLSXPackage, parseSheet } from './xlsx';
 import { ROWS, nameLookup } from './xlsxexport';
-import type { XCell } from './xlsxwrite';
-import { excelSerial } from './xlsxwrite';
+import type { XCell } from '../shared/xlsxwrite';
+import { excelSerial } from '../shared/xlsxwrite';
 
 export type CellValue = string | number | boolean | null;
 export interface Table { name: string; rows: CellValue[][] }
@@ -610,6 +610,7 @@ function cellKey(v: CellValue | XCell | undefined): string {
   if (typeof v === 'boolean') return v ? 'ja' : 'nein';
   if (typeof v === 'string') return v.trim();
   if ('date' in v) return String(excelSerial(v.date) ?? v.date);
+  if ('formula' in v) return '=' + v.formula;
   return String(Math.round(v.money * 100) / 100);
 }
 

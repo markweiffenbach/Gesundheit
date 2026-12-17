@@ -1,12 +1,17 @@
+// GEMEINSAMER BAUSTEIN – identisch in allen Apps (siehe tools/shared.mjs). Nur zusammen ändern.
+//
 // Verschlüsselte Ablage auf dem Gerät.
 //
-// - Alle Gesundheitsdaten werden mit AES-GCM (256 Bit) verschlüsselt in IndexedDB
+// - Alle Daten der App werden mit AES-GCM (256 Bit) verschlüsselt in IndexedDB
 //   gespeichert. Der Datenschlüssel liegt nur verpackt (gewrappt) auf dem Gerät.
 // - Entpackt wird er mit Face ID / Touch ID über einen Passkey (WebAuthn-Erweiterung „PRF“) oder – als Alternative –
 //   mit einem Passwort (PBKDF2, 600.000 Runden). Ohne eines davon sind die gespeicherten Daten nicht lesbar.
 // - Beim Sperren wird der Schlüssel aus dem Speicher entfernt.
+// - Name der Datenbank und des Passkeys kommen aus src/app/config.ts; sie dürfen sich nie ändern,
+//   sonst findet die App die gespeicherten Daten bzw. den Schlüssel nicht mehr.
+import { APP } from '../app/config';
 
-const DB_NAME = 'gesundheit';
+const DB_NAME = APP.db;
 const STORE = 'kv';
 const PBKDF2_ROUNDS = 600_000;
 const enc = new TextEncoder();
@@ -134,8 +139,8 @@ export class Vault {
       credential = await navigator.credentials.create({
         publicKey: {
           challenge: random(32),
-          rp: { id: location.hostname, name: 'Gesundheit' },
-          user: { id: random(16), name: 'Gesundheit', displayName: 'Gesundheit (dieses Gerät)' },
+          rp: { id: location.hostname, name: APP.name },
+          user: { id: random(16), name: APP.name, displayName: `${APP.name} (dieses Gerät)` },
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
           authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'required', userVerification: 'required' },
           timeout: 60_000,
@@ -150,7 +155,7 @@ export class Vault {
     const salt = random(32);
     let secret: ArrayBuffer;
     try { secret = await passkeySecret(credentialId, salt); } catch (e) { mapAuthError(e); }
-    const kek = await kekFromSecret(secret, salt, 'gesundheit-passkey');
+    const kek = await kekFromSecret(secret, salt, APP.passkeyInfo);
     const existing = await this.keys();
     const dataKeyRaw = this.key ? null : random(32);
     const raw = dataKeyRaw ?? await this.exportCurrent(existing);
@@ -183,7 +188,7 @@ export class Vault {
     if (!k?.passkey) throw new VaultError('no-keys');
     let secret: ArrayBuffer;
     try { secret = await passkeySecret(k.passkey.credentialId, k.passkey.salt); } catch (e) { mapAuthError(e); }
-    const kek = await kekFromSecret(secret, k.passkey.salt, 'gesundheit-passkey');
+    const kek = await kekFromSecret(secret, k.passkey.salt, APP.passkeyInfo);
     const raw = await aesDecrypt(kek, k.passkey.wrapped);
     this.key = await importDataKey(raw);
     this.rawKey = raw;

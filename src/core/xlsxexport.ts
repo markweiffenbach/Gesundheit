@@ -10,7 +10,7 @@ import { checkupName } from './checkups';
 import type { Checkup, Collection, Condition, HealthData, Measurement, Medication, Person, Rec, Vaccination, Visit } from './model';
 import { alive } from './model';
 import { disease } from './vaccines';
-import { XCell, XSheet, buildXlsx } from './xlsxwrite';
+import { XCell, XSheet, buildXlsx } from '../shared/xlsxwrite';
 
 export const ID_HEADER = 'ID (nicht ändern)';
 

@@ -3,15 +3,17 @@
   --card: #ffffff;
   --card2: #f2f2f7;
   --text: #1c1c1e;
-  --secondary: #6e6e73;
+  --secondary: #636366;
   --separator: rgba(60, 60, 67, 0.18);
-  --accent: #007aff;
-  --green: #34c759;
-  --red: #ff3b30;
-  --orange: #ff9500;
+  --accent: #0062cc;
+  --accent-fill: #0062cc;
+  --green: #1f7a35;
+  --red: #d70015;
+  --orange: #c93400;
   --changed: rgba(255, 149, 0, 0.12);
   --ok-bg: rgba(52, 199, 89, 0.14);
   --bad-bg: rgba(255, 59, 48, 0.12);
+  --warn-text: #8f5d00;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   color-scheme: light dark;
@@ -24,13 +26,15 @@
     --text: #f2f2f7;
     --secondary: #a1a1a6;
     --separator: rgba(84, 84, 88, 0.6);
-    --accent: #0a84ff;
+    --accent: #4da3ff;
+    --accent-fill: #0071e3;
     --green: #30d158;
     --red: #ff453a;
     --orange: #ff9f0a;
     --changed: rgba(255, 159, 10, 0.16);
     --ok-bg: rgba(48, 209, 88, 0.16);
     --bad-bg: rgba(255, 69, 58, 0.16);
+    --warn-text: #ffb340;
   }
 }
 
@@ -114,7 +118,7 @@ main { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%;
   padding: 15px; border-radius: 14px; font-size: 17px; font-weight: 600;
 }
-.primary { background: var(--accent); color: #fff; }
+.primary { background: var(--accent-fill); color: #fff; }
 .secondary { background: var(--card); color: var(--accent); }
 .primary .icon, .secondary .icon { width: 22px; height: 22px; }
 
@@ -267,7 +271,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
 .badge { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; padding: 3px 8px 3px 6px; border-radius: 10px; white-space: nowrap; flex: none; color: var(--text); }
 .badge .icon { width: 12px; height: 12px; }
 .badge.st-good { background: color-mix(in srgb, var(--st-good) 15%, transparent); } .badge.st-good .icon { color: var(--st-good); }
-.badge.st-warn { background: color-mix(in srgb, var(--st-warn) 22%, transparent); } .badge.st-warn .icon { color: #b07800; }
+.badge.st-warn { background: color-mix(in srgb, var(--st-warn) 22%, transparent); } .badge.st-warn .icon { color: var(--warn-text); }
 .badge.st-bad { background: color-mix(in srgb, var(--st-bad) 15%, transparent); } .badge.st-bad .icon { color: var(--st-bad); }
 .badge.st-plan { background: color-mix(in srgb, var(--st-plan) 13%, transparent); } .badge.st-plan .icon { color: var(--st-plan); }
 .badge.st-neutral { background: color-mix(in srgb, var(--st-neutral) 16%, transparent); } .badge.st-neutral .icon { color: var(--st-neutral); }
@@ -275,7 +279,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
 .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
 .dot.st-good { background: var(--st-good); } .dot.st-warn { background: var(--st-warn); } .dot.st-bad { background: var(--st-bad); } .dot.st-plan { background: var(--st-plan); } .dot.st-neutral { background: var(--st-neutral); }
 
-.banner.warn { background: var(--warn-bg); } .banner.warn > .icon { color: #b07800; }
+.banner.warn { background: var(--warn-bg); } .banner.warn > .icon { color: var(--warn-text); }
 .banner.info { background: var(--info-bg); } .banner.info > .icon { color: var(--accent); }
 .banner.bad > .icon { color: var(--st-bad); }
 .banner p.sub { color: var(--text); }
@@ -293,7 +297,7 @@ code { font-family: ui-monospace, Menlo, monospace; font-size: 11px; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .pill { display: inline-flex; align-items: center; gap: 4px; font-size: 14px; padding: 8px 14px; }
 .danger { color: var(--red) !important; }
-.warn-text { color: #b07800; font-weight: 600; }
+.warn-text { color: var(--warn-text); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .warn-text, .banner.warn > .icon { color: var(--st-warn); } }
 
 /* Personenkarte */
@@ -392,5 +396,5 @@ textarea.text { resize: vertical; font-size: 14px; line-height: 1.4; }
 
 /* Hinweis auf eine neue Version */
 .update-toast { z-index: 90; }
-.update-toast button { background: none; border: 0; color: #0a84ff; font: inherit; font-weight: 600; padding: 0 0 0 4px; cursor: pointer; }
+.update-toast button { background: none; border: 0; color: #4da3ff; font: inherit; font-weight: 600; padding: 0 0 0 4px; cursor: pointer; }
 .banner ul { padding-left: 18px; margin: 4px 0; }

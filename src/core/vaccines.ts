@@ -249,7 +249,7 @@ const RULES: Record<string, Rule> = {
     const rec = ctx.has('fsme');
     if (!doses.length) {
       return rec ? { level: 'open', title: 'Keine Impfung erfasst', detail: 'Grundimmunisierung: 3 Impfungen (2. nach 1–3 Monaten, 3. nach 5–12 Monaten). Am besten im Winter beginnen, damit der Schutz zur Zeckensaison steht.', recommended: true }
-        : { level: 'info', title: 'Bei Aufenthalten im Grünen in Risikogebieten', detail: 'In Speyer selbst ist das Risiko gering, Baden-Württemberg und Bayern sind aber fast flächendeckend FSME-Risikogebiet. Unter „Daten → Personen“ kann FSME als relevant markiert werden.', recommended: false };
+        : { level: 'info', title: 'Bei Aufenthalten im Grünen in Risikogebieten', detail: 'Baden-Württemberg und Bayern sind fast flächendeckend FSME-Risikogebiet, dazu Teile Hessens, Thüringens und Sachsens (Karte beim RKI). Unter „Daten → Personen“ kann FSME als relevant markiert werden.', recommended: false };
     }
     const n = doses.length, l = last(doses);
     if (n < 3) {

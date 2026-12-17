@@ -5,7 +5,8 @@ import { INDICATIONS } from '../../core/vaccines';
 import { excelPage } from './excel';
 import { h, icon, parseNumber } from '../dom';
 import { DEFAULT_BACKUP_DAYS, message, store } from '../store';
-import { VaultError, platformAuthenticatorAvailable } from '../vault';
+import { VaultError, platformAuthenticatorAvailable } from '../../shared/vault';
+import { isPersisted, persistenceText } from '../../shared/persist';
 import {
   Page, back, card, confirmDelete, dateInput, externalUI, field, flash, navRow, navigate, personLine, pickFile, refresh, section, selectInput, textInput,
 } from '../ui';
@@ -21,7 +22,7 @@ export const dataPage = (): Page => ({
     return h('div', { class: 'page stack' },
       section('Personen',
         ...store.persons.map((p) => navRow([icon('person', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, p.name), h('div', { class: 'caption' }, personLine(p)))], () => navigate(personForm(p)))),
-        h('button', { class: 'row link', onclick: () => navigate(personForm({ name: store.persons.length === 1 ? 'Sascha' : '' })) }, icon('plus', 'icon accent'), ' Person hinzufügen')),
+        h('button', { class: 'row link', onclick: () => navigate(personForm({})) }, icon('plus', 'icon accent'), ' Person hinzufügen')),
       section('Excel-Datei',
         navRow([icon('download', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Excel-Datei übernehmen oder sichern'),
           h('div', { class: 'caption' }, 'Z. B. „Gesundheit.xlsx“ in Google Drive – in beide Richtungen'))], () => navigate(excelPage()))),
@@ -196,6 +197,7 @@ function securitySection(): HTMLElement {
     h('div', { class: 'row plain' }, icon('wifioff', 'icon accent'), 'Kein Netzwerkzugriff, keine Cloud, kein Tracking'));
   void store.vault.methods().then(async (m) => {
     body.append(h('div', { class: 'row plain' }, icon('face', 'icon accent'), `Sperre bei jedem Öffnen: ${[m.passkey ? 'Face ID' : '', m.password ? 'Passwort' : ''].filter(Boolean).join(' oder ')}`));
+    body.append(h('div', { class: 'row caption' }, persistenceText(await isPersisted())));
     if (!m.password) body.append(h('button', { class: 'row link', onclick: addPassword }, icon('key', 'icon accent'), ' Zusätzlich ein Passwort festlegen (falls Face ID nicht geht)'));
     if (!m.passkey && await platformAuthenticatorAvailable()) {
       body.append(h('button', { class: 'row link', onclick: async () => {
@@ -204,7 +206,7 @@ function securitySection(): HTMLElement {
       } }, icon('face', 'icon accent'), ' Face ID einrichten'));
     }
   });
-  return h('section', { class: 'group' }, h('h3', { class: 'group-title' }, 'Datenschutz'), body);
+  return h('section', { class: 'group' }, h('h2', { class: 'group-title' }, 'Datenschutz'), body);
 }
 
 async function addPassword() {

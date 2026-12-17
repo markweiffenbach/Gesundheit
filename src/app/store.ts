@@ -3,7 +3,7 @@ import { FileMap, decryptExchangeWithFiles, encryptExchange } from '../core/exch
 import { mergeData, MergeStats } from '../core/merge';
 import { COLLECTIONS, Collection, DocumentMeta, HealthData, Person, Rec, alive, emptyData, isHealthData, normalizeData, uid } from '../core/model';
 import type { ImportPlan } from '../core/xlsximport';
-import { Vault } from './vault';
+import { Vault } from '../shared/vault';
 
 type Listener = () => void;
 export interface Prefs {

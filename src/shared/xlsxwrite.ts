@@ -1,9 +1,12 @@
+// GEMEINSAMER BAUSTEIN – identisch in allen Apps (siehe tools/shared.mjs). Nur zusammen ändern.
 // Kleiner .xlsx-Schreiber für den Excel-Export: Blätter mit Text, Zahlen, Ja/Nein, Datum und Beträgen.
 // Ohne Bibliothek und ohne Netz – die Datei entsteht vollständig auf dem iPhone. Die ZIP-Einträge werden
 // unkomprimiert gespeichert (die Dateien sind klein); Excel, Numbers und Google Tabellen öffnen sie wie gewohnt.
 
 /** Zelle: Text, Zahl, Ja/Nein, Datum (ISO, als echtes Excel-Datum) oder Betrag (Zahl mit zwei Nachkommastellen). */
-export type XCell = string | number | boolean | null | undefined | { date: string } | { money: number };
+export type XCell = string | number | boolean | null | undefined | { date: string } | { money: number }
+  /** Formel (ohne „=“) mit zuletzt berechnetem Betrag; Excel und Google rechnen beim Öffnen neu. */
+  | { formula: string; money?: number };
 export interface XSheet {
   name: string;
   /** Erste Zeile = Überschriften (fett, beim Blättern fixiert) */
@@ -45,6 +48,10 @@ function cellXml(ref: string, v: XCell, header: boolean): string {
   if ('date' in v) {
     const n = excelSerial(v.date);
     return n === null ? cellXml(ref, v.date, header) : `<c r="${ref}" s="1"><v>${n}</v></c>`;
+  }
+  if ('formula' in v) {
+    const cached = v.money !== undefined && isFinite(v.money) ? `<v>${Math.round(v.money * 100) / 100}</v>` : '';
+    return `<c r="${ref}" s="3"><f>${esc(v.formula)}</f>${cached}</c>`;
   }
   return isFinite(v.money) ? `<c r="${ref}" s="3"><v>${Math.round(v.money * 100) / 100}</v></c>` : '';
 }
