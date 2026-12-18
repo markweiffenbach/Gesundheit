@@ -18,6 +18,8 @@ import { travelCheck } from '../src/core/travel';
 import { buildICS, upcomingEvents } from '../src/core/ics';
 import { decryptExchangeWithFiles } from '../src/core/exchange';
 import type { Measurement } from '../src/core/model';
+import { notfallSheets } from '../src/core/handoff';
+import { readHandoff } from '../src/shared/handoff';
 
 const tests: [string, () => void | Promise<void>][] = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -397,6 +399,29 @@ test('Excel-Export: zurück übernehmen ohne Änderungen, Löschen und Überschr
 });
 
 let failed = 0;
+test('Weitergabe an den Notfallordner', () => {
+  const d = emptyData();
+  d.persons.push(person(), person({ id: 'p2', name: 'Ohne Angaben' }));
+  d.conditions.push(
+    { id: 'c1', updatedAt: 1, personId: 'p1', kind: 'allergie', name: 'Penicillin', reaction: 'Hautausschlag' },
+    { id: 'c2', updatedAt: 1, personId: 'p1', kind: 'diagnose', name: 'Bluthochdruck' },
+    { id: 'c3', updatedAt: 1, personId: 'p1', kind: 'diagnose', name: 'Bronchitis', until: '2025-03-01' },
+    { id: 'c4', updatedAt: 1, personId: 'p1', kind: 'allergie', name: 'Nüsse', deleted: true });
+  d.medications.push(
+    { id: 'm1', updatedAt: 1, personId: 'p1', name: 'Ramipril', dose: '5 mg morgens', reason: 'Bluthochdruck' },
+    { id: 'm2', updatedAt: 1, personId: 'p1', name: 'Antibiotikum', end: '2025-03-10' });
+  d.visits.push(
+    { id: 'v1', updatedAt: 1, personId: 'p1', date: '2024-01-10', doctor: 'Dr. Alt', specialty: 'Allgemeinmedizin' },
+    { id: 'v2', updatedAt: 1, personId: 'p1', date: '2026-05-10', doctor: 'Dr. Neu', specialty: 'Hausarzt' },
+    { id: 'v3', updatedAt: 1, personId: 'p1', date: '2026-09-10', doctor: 'Dr. Auge', specialty: 'Augenheilkunde' });
+  const sheets = notfallSheets(d, TODAY);
+  assert.equal(readHandoff(sheets.map((s) => ({ name: s.name, rows: s.rows }))), 'gesundheit');
+  const [head, p1, p2] = sheets[1].rows;
+  assert.deepEqual(head, ['Name', 'Allergien', 'Vorerkrankungen', 'Medikamente', 'Hausarzt']);
+  assert.deepEqual(p1, ['Testperson', 'Penicillin (Hautausschlag)', 'Bluthochdruck', 'Ramipril, 5 mg morgens, gegen Bluthochdruck', 'Dr. Neu']);
+  assert.deepEqual(p2, ['Ohne Angaben', undefined, undefined, undefined, undefined]);
+});
+
 for (const [name, fn] of tests) {
   try { await fn(); console.log('✓ ' + name); }
   catch (e) { failed++; console.log('✗ ' + name); console.log(e); }

@@ -31,6 +31,10 @@ Eine Zeile, die genau so aussieht, wie die App sie schreiben würde, gilt als un
 seit dem letzten Abgleich in der App bearbeitete Einträge überschrieben oder entfernt würden. Dokumente und Zielwerte bleiben nur
 in der App.
 
+**Weitergabe an den Notfallordner:** *Daten → An andere Apps weitergeben* erzeugt je Person aktuelle Allergien (mit Reaktion),
+Vorerkrankungen, Medikamente (mit Dosierung) und den zuletzt besuchten Hausarzt als Excel-Datei im Import-Aufbau des Notfallordners
+(`src/core/handoff.ts`). Dort ändert sie nur diese Personenangaben; leere Angaben überschreiben nichts.
+
 **Bewertung:** Steht ein Referenzbereich auf dem Befund, nutzt die App diesen; sonst übliche Richtwerte (`src/core/analytes.ts`).
 Für Blutdruck, Blutzucker, HbA1c, Cholesterin, Vitamin D, eGFR, BMI gelten medizinische Stufen. Gängige Einheiten werden
 umgerechnet (z. B. mmol/l ↔ mg/dl). Ein persönlicher Zielwert geht vor. Impfregeln: `src/core/vaccines.ts`, Vorsorge: `src/core/checkups.ts`,

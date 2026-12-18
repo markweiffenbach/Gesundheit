@@ -3,12 +3,14 @@ import { formatDE, isValidISO, todayISO } from '../../core/dates';
 import type { Indication, Person, Sex } from '../../core/model';
 import { INDICATIONS } from '../../core/vaccines';
 import { excelPage } from './excel';
+import { handoffFile, notfallSheets } from '../../core/handoff';
+import { XLSX_MIME } from '../../shared/xlsxwrite';
 import { h, icon, parseNumber } from '../dom';
 import { DEFAULT_BACKUP_DAYS, message, store } from '../store';
 import { VaultError, platformAuthenticatorAvailable } from '../../shared/vault';
 import { isPersisted, persistenceText } from '../../shared/persist';
 import {
-  Page, back, card, confirmDelete, dateInput, externalUI, field, flash, navRow, navigate, personLine, pickFile, refresh, section, selectInput, textInput,
+  Page, back, card, confirmDelete, dateInput, externalUI, field, flash, navRow, navigate, personLine, pickFile, refresh, section, selectInput, shareFile, textInput,
 } from '../ui';
 
 let onWiped: () => void = () => {};
@@ -26,6 +28,10 @@ export const dataPage = (): Page => ({
       section('Excel-Datei',
         navRow([icon('download', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Excel-Datei übernehmen oder sichern'),
           h('div', { class: 'caption' }, 'Z. B. „Gesundheit.xlsx“ in Google Drive – in beide Richtungen'))], () => navigate(excelPage()))),
+      section('An andere Apps weitergeben',
+        navRow([icon('share', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'An den Notfallordner'),
+          h('div', { class: 'caption' }, 'Allergien, Vorerkrankungen, Medikamente und Hausarzt je Person'))], handOffNotfall),
+        h('div', { class: 'row caption' }, 'Erstellt eine Excel-Datei. Per AirDrop oder „In Dateien sichern“ weitergeben und im Notfallordner unter „Daten → Excel-Datei übernehmen“ wählen. Dort ändert sie nur Personenangaben, sonst nichts.')),
       section('Zwischen den iPhones austauschen',
         navRow([icon('sync', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Austausch per AirDrop'),
           h('div', { class: 'caption' }, store.prefs.lastExchange ? `Zuletzt empfangen am ${formatDE(todayISO(new Date(store.prefs.lastExchange)))}` : 'Verschlüsselte Datei senden oder empfangen'))], () => navigate(exchangePage()))),
@@ -242,3 +248,12 @@ const infoPage = (): Page => ({
         p('Wird das App-Symbol vom Home-Bildschirm gelöscht, sind die Daten weg. Deshalb regelmäßig mit dem anderen iPhone austauschen – dann hat jedes iPhone eine vollständige Kopie.')));
   },
 });
+
+function handOffNotfall() {
+  try {
+    const file = new File([handoffFile(notfallSheets(store.data!, todayISO())) as BlobPart], 'Gesundheit für Notfallordner.xlsx', { type: XLSX_MIME });
+    void shareFile(file, 'Gesundheit für Notfallordner').then((r) => {
+      if (r !== 'cancelled') flash('Datei erstellt');
+    }, (e) => alert('Weitergeben nicht möglich: ' + message(e)));
+  } catch (e) { alert('Datei konnte nicht erstellt werden: ' + message(e)); }
+}
