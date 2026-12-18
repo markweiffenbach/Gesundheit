@@ -114,6 +114,8 @@ const CSS = `
 .ps-pairs dt { color: #555; } .ps-pairs dd { margin: 0; white-space: pre-line; }
 .ps-nowrap { white-space: nowrap; }
 .ps-note { font-size: 9px; color: #555; margin: 2px 0 0; }
+.ps-legend { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 9px; color: #333; margin-top: 3px; }
+.ps-legend i { display: inline-block; width: 10px; height: 8px; margin-right: 4px; border-radius: 2px; }
 .ps-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; }
 .ps-good { color: #1b5e20; font-weight: 600; } .ps-bad { color: #b71c1c; font-weight: 600; }
 .ps-root { display: none; }
