@@ -1,5 +1,6 @@
-// Arztbericht: eine übersichtliche Seite pro Person zum Ausdrucken oder als PDF (über die Druckfunktion von iOS –
+// Arztbericht: höchstens zwei DIN-A4-Seiten pro Person zum Ausdrucken oder als PDF (über die Druckfunktion von iOS –
 // im Druckmenü oben auf „Teilen“ tippen, um ein PDF zu sichern). Es wird nichts hochgeladen.
+// Aufbau und Druck kommen aus dem gemeinsamen Baustein shared/print.ts (wie in den anderen Apps).
 import { analyteName, decimalsOf, formatRange, formatTarget, formatValue, analyte, evaluate, Evaluation } from '../../core/analytes';
 import { checkupStatus } from '../../core/checkups';
 import { addYears, ageOn, formatDE } from '../../core/dates';
@@ -12,6 +13,10 @@ import { h, icon } from '../dom';
 import { store } from '../store';
 import { Page, empty, externalUI, refresh, today, toggleRow } from '../ui';
 import { isActiveCondition, isCurrentMed } from './records';
+import { block as psBlock, note, printSheet, sheet, table as psTable } from '../../shared/print';
+
+/** Obergrenzen, damit der Bericht auf zwei Seiten passt. */
+export const REPORT_MAX = { abnormal: 10, trends: 6, labs: 20, vitals: 8, visits: 8, diagnoses: 10, checkups: 10 };
 
 const opts = { labs: true, onlyRecentLabs: true, vaccines: true, checkups: true, meds: true, visits: true };
 
@@ -24,7 +29,7 @@ export const doctorReportPage = (personId: string): Page => {
       if (!p) return h('div', { class: 'page' }, empty('Person nicht gefunden.'));
       const persons = store.persons;
       return h('div', { class: 'page stack' },
-        h('div', { class: 'no-print stack' },
+        h('div', { class: 'stack' },
           persons.length > 1 ? h('div', { class: 'segmented' }, ...persons.map((x) => h('button', { class: x.id === pid ? 'active' : '', onclick: () => { pid = x.id; refresh(); } }, x.name))) : null,
           h('details', { class: 'disclosure-group' }, h('summary', null, icon('sliders', 'icon accent'), ' Inhalt auswählen'),
             h('div', { class: 'group-body' },
@@ -34,29 +39,19 @@ export const doctorReportPage = (personId: string): Page => {
               toggleRow('Impfungen', null, opts.vaccines, (v) => { opts.vaccines = v; refresh(); }),
               toggleRow('Vorsorge', null, opts.checkups, (v) => { opts.checkups = v; refresh(); }),
               toggleRow('Arztbesuche (letzte 2 Jahre)', null, opts.visits, (v) => { opts.visits = v; refresh(); }))),
-          h('button', { class: 'primary', onclick: print }, icon('print'), ' Drucken oder als PDF sichern'),
+          h('button', { class: 'primary', onclick: () => printSheet(report(p), { onOpen: () => { externalUI.since = Date.now(); }, onClose: () => { externalUI.since = 0; } }) }, icon('print'), ' Drucken oder als PDF sichern'),
           h('p', { class: 'caption pad' }, 'Im Druckmenü oben auf das Teilen-Symbol tippen, um ein PDF zu sichern oder per AirDrop zu senden. Ausgedruckte oder geteilte Berichte sind nicht mehr verschlüsselt.')),
-        report(p));
+        h('div', { class: 'doctor-report' }, report(p)));
     },
   };
 };
-
-function print() {
-  externalUI.since = Date.now();
-  const done = () => { externalUI.since = 0; window.removeEventListener('afterprint', done); };
-  window.addEventListener('afterprint', done);
-  setTimeout(() => window.print(), 50);
-}
 
 function report(p: Person): HTMLElement {
   const t = today();
   const data = store.data!;
   const mine = <T extends { personId: string }>(l: T[]) => l.filter((x) => x.personId === p.id);
-  const head = h('div', { class: 'rep-head' },
-    h('div', null, h('div', { class: 'rep-title' }, `Gesundheitsübersicht ${p.name}`),
-      h('div', { class: 'rep-sub' }, [p.birthDate ? `geb. ${formatDE(p.birthDate)} (${ageOn(p.birthDate, t)} Jahre)` : '', p.sex ? (p.sex === 'm' ? 'männlich' : 'weiblich') : '', p.heightCm ? `${p.heightCm} cm` : ''].filter(Boolean).join(' · '))),
-    h('div', { class: 'rep-sub right' }, `Stand ${formatDE(t)}`));
-  const parts: (HTMLElement | null)[] = [head];
+  const parts: (HTMLElement | null)[] = [];
+  const more = (n: number, what: string) => (n > 0 ? note(`… und ${n} weitere ${what} – vollständig in der App.`) : null);
 
   if (opts.meds) {
     const conds = mine(store.list<Condition>('conditions'));
@@ -71,8 +66,8 @@ function report(p: Person): HTMLElement {
       ? table(['Medikament', 'Dosis', 'Wofür', 'Seit'], cur.map((m) => [h('strong', null, m.name), m.dose ?? '', m.reason ?? '', m.start ? formatDE(m.start) : '']))
       : h('p', { class: 'rep-muted' }, 'Keine erfasst.'),
       past.length ? h('p', { class: 'rep-small' }, 'Früher: ' + past.map((m) => `${m.name}${m.start || m.end ? ` (${m.start ? formatDE(m.start) : '?'} – ${m.end ? formatDE(m.end) : '?'})` : ''}`).join('; ')) : null));
-    if (diagnoses.length) parts.push(block('Diagnosen & Erkrankungen', h('ul', { class: 'rep-list' }, ...diagnoses.map((c) => h('li', null, h('strong', null, c.name),
-      [c.since ? ` seit ${formatDE(c.since)}` : '', c.until && c.until < t ? `, bis ${formatDE(c.until)}` : '', c.note ? ` – ${c.note}` : ''].join(''))))));
+    if (diagnoses.length) parts.push(block('Diagnosen & Erkrankungen', h('ul', { class: 'rep-list' }, ...diagnoses.slice(0, REPORT_MAX.diagnoses).map((c) => h('li', null, h('strong', null, c.name),
+      [c.since ? ` seit ${formatDE(c.since)}` : '', c.until && c.until < t ? `, bis ${formatDE(c.until)}` : '', c.note ? ` – ${c.note}` : ''].join('')))), more(diagnoses.length - REPORT_MAX.diagnoses, 'Diagnosen')));
   }
 
   if (opts.labs) {
@@ -84,11 +79,15 @@ function report(p: Person): HTMLElement {
     const trends = all.map((s) => ({ s, tr: detectTrend(s, p) })).filter((x) => x.tr && x.tr.worsening);
     if (abnormal.length || trends.length) {
       parts.push(block('Auffälligkeiten', h('ul', { class: 'rep-list' },
-        ...abnormal.map((s) => h('li', null, h('strong', null, analyteName(s.latest)), `: ${valueText(s.latest, s.evaluation)} am ${formatDE(s.latest.date)} – ${s.evaluation.label}`)),
-        ...trends.map(({ s, tr }) => h('li', null, h('strong', null, analyteName(s.latest)), `: ${tr!.text}`)))));
+        ...abnormal.slice(0, REPORT_MAX.abnormal).map((s) => h('li', null, h('strong', null, analyteName(s.latest)), `: ${valueText(s.latest, s.evaluation)} am ${formatDE(s.latest.date)} – ${s.evaluation.label}`)),
+        ...trends.slice(0, REPORT_MAX.trends).map(({ s, tr }) => h('li', null, h('strong', null, analyteName(s.latest)), `: ${tr!.text}`))),
+        more(abnormal.length - REPORT_MAX.abnormal, 'auffällige Werte'), more(trends.length - REPORT_MAX.trends, 'Verläufe')));
     }
-    if (vit.length) parts.push(block('Blutdruck, Gewicht & Co.', labTable(vit, p)));
-    if (lab.length) parts.push(block(`Blutwerte${opts.onlyRecentLabs ? ' (letzte 3 Jahre)' : ''}`, labTable(lab, p)));
+    if (vit.length) parts.push(block('Blutdruck, Gewicht & Co.', labTable(vit.slice(0, REPORT_MAX.vitals), p), more(vit.length - REPORT_MAX.vitals, 'Messwerte')));
+    // Auffällige Werte zuerst, damit beim Kürzen nur unauffällige wegfallen
+    const labSorted = [...lab.filter((s) => abnormal.includes(s)), ...lab.filter((s) => !abnormal.includes(s))];
+    if (lab.length) parts.push(block(`Blutwerte${opts.onlyRecentLabs ? ' (letzte 3 Jahre)' : ''}`, labTable(labSorted.slice(0, REPORT_MAX.labs), p),
+      more(lab.length - REPORT_MAX.labs, 'unauffällige Blutwerte')));
     else parts.push(block('Blutwerte', h('p', { class: 'rep-muted' }, 'Keine Werte im gewählten Zeitraum.')));
   }
 
@@ -102,7 +101,7 @@ function report(p: Person): HTMLElement {
 
   if (opts.checkups) {
     const st = checkupStatus(p, store.list<Checkup>('checkups'), t).filter((s) => s.entries.length || s.applicable);
-    if (st.length) parts.push(block('Vorsorge', table(['Untersuchung', 'Zuletzt', 'Ergebnis', 'Nächster Termin'], st.map((s) => {
+    if (st.length) parts.push(block('Vorsorge', table(['Untersuchung', 'Zuletzt', 'Ergebnis', 'Nächster Termin'], st.slice(0, REPORT_MAX.checkups).map((s) => {
       const l = s.entries[s.entries.length - 1];
       return [s.type.name, l ? formatDE(l.date) : '—', l?.result ?? '', s.nextDue ? formatDE(s.nextDue) : s.title];
     }))));
@@ -110,21 +109,22 @@ function report(p: Person): HTMLElement {
 
   if (opts.visits) {
     const vs = mine(store.list<Visit>('visits')).filter((v) => v.date >= addYears(t, -2)).sort((a, b) => b.date.localeCompare(a.date));
-    if (vs.length) parts.push(block('Arztbesuche (letzte 2 Jahre)', table(['Datum', 'Ärztin/Arzt', 'Anlass', 'Ergebnis'], vs.map((v) => [formatDE(v.date), [v.doctor, v.specialty].filter(Boolean).join(', '), v.reason ?? '', v.result ?? '']))));
+    if (vs.length) parts.push(block('Arztbesuche (letzte 2 Jahre)', table(['Datum', 'Ärztin/Arzt', 'Anlass', 'Ergebnis'], vs.slice(0, REPORT_MAX.visits).map((v) => [formatDE(v.date), [v.doctor, v.specialty].filter(Boolean).join(', '), v.reason ?? '', v.result ?? ''])),
+      more(vs.length - REPORT_MAX.visits, 'Arztbesuche')));
   }
 
-  parts.push(h('p', { class: 'rep-foot' }, 'Erstellt mit der privaten Gesundheits-App aus selbst erfassten Daten. Bewertungen sind automatische Richtwerte und keine ärztliche Beurteilung.'));
-  return h('div', { class: 'doctor-report' }, ...parts);
+  parts.push(note('Erstellt mit der privaten Gesundheits-App aus selbst erfassten Daten. Bewertungen sind automatische Richtwerte und keine ärztliche Beurteilung.'));
+  return sheet({ app: 'Gesundheit', title: `Gesundheitsübersicht ${p.name}`,
+    subtitle: [p.birthDate ? `geb. ${formatDE(p.birthDate)} (${ageOn(p.birthDate, t)} Jahre)` : '', p.sex ? (p.sex === 'm' ? 'männlich' : 'weiblich') : '', p.heightCm ? `${p.heightCm} cm` : ''].filter(Boolean).join(' · ') || undefined,
+    date: formatDE(t) }, ...parts);
 }
 
 function block(title: string, ...content: (Node | null)[]): HTMLElement {
-  return h('section', { class: 'rep-block' }, h('h3', { class: 'rep-h' }, title), ...content);
+  return psBlock(title, ...content);
 }
 
 function table(headers: string[], rows: (string | Node)[][]): HTMLElement {
-  return h('table', { class: 'rep-table' },
-    h('thead', null, h('tr', null, ...headers.map((x) => h('th', null, x)))),
-    h('tbody', null, ...rows.map((r) => h('tr', null, ...r.map((c) => h('td', null, c))))));
+  return psTable(headers, rows);
 }
 
 function valueText(m: Measurement, e: Evaluation): string {
@@ -135,14 +135,15 @@ function valueText(m: Measurement, e: Evaluation): string {
 function labTable(list: Series[], p: Person): HTMLElement {
   return table(['Wert', 'Aktuell', 'Datum', 'Vorwerte', 'Norm / Ziel', 'Bewertung', 'Verlauf'], list.map((s) => {
     const e = s.evaluation, dec = decimalsOf(s.latest);
-    const prev = s.points.slice(-4, -1).reverse().map((m) => {
+    const prev = s.points.slice(-3, -1).reverse().map((m) => {
       const ev = evaluate(m, p);
       return `${ev.value !== null ? `${m.qualifier ?? ''}${formatValue(ev.value, decimalsOf(m))}` : m.text ?? '–'} (${formatDE(m.date).slice(3)})`;
     }).join(', ');
     const norm = [e.range ? formatRange(e.range, dec) : '', e.target ? `Ziel ${formatTarget({ low: e.target.range[0] ?? undefined, high: e.target.range[1] ?? undefined }, dec)}` : ''].filter(Boolean).join(' · ');
     const bad = e.level === 'warn' || e.level === 'bad';
     const sp = sparkline(s.points, p);
-    return [analyteName(s.latest), h(bad ? 'strong' : 'span', null, valueText(s.latest, e)), formatDE(s.latest.date), prev, norm, h(bad ? 'strong' : 'span', null, e.label), sp ?? ''];
+    const nw = (text: string, strong = false) => h(strong ? 'strong' : 'span', { class: 'ps-nowrap' }, text);
+    return [analyteName(s.latest), nw(valueText(s.latest, e), bad), nw(formatDE(s.latest.date)), prev, nw(norm), nw(e.label, bad), sp ?? ''];
   }));
 }
 
