@@ -110,6 +110,9 @@ const CSS = `
 .ps-table td { border-bottom: 0.5px solid #ddd; padding: 2px 4px; vertical-align: top; }
 .ps-table tr { break-inside: avoid; }
 .ps-table .num { text-align: right; white-space: nowrap; }
+/* Tabelle mit breiter Namensspalte: Name bekommt gut die Hälfte, der Betrag darf umbrechen */
+.ps-table.ps-label-wide td:first-child, .ps-table.ps-label-wide th:first-child { width: 52%; }
+.ps-table.ps-label-wide .num { white-space: normal; }
 .ps-pairs { display: grid; grid-template-columns: max-content 1fr; gap: 1px 10px; margin: 0; }
 .ps-pairs dt { color: #555; } .ps-pairs dd { margin: 0; white-space: pre-line; }
 .ps-nowrap { white-space: nowrap; }
