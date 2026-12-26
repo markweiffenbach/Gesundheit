@@ -26,6 +26,8 @@ let screen: 'boot' | 'setup' | 'locked' | 'app' = 'boot';
 let tab: Tab = 'overview';
 const stacks: Record<Tab, Page[]> = { overview: [], vaccines: [], values: [], checkups: [], records: [], data: [] };
 let lockMessage: string | null = null;
+/** Passwortfelder bei der Einrichtung offen (bleiben es auch nach einer Meldung und dem Neuzeichnen). */
+let setupPasswordOpen = false;
 let busy = false;
 let dirty = false;
 const scrollPositions = new Map<string, number>();
@@ -107,12 +109,16 @@ store.subscribe(() => { if (screen === 'app') render(); });
 // ---------- Einrichtung & Sperre ----------
 
 function setupScreen(): HTMLElement {
-  const passwordBox = h('div', { class: 'stack', hidden: true });
+  const passwordBox = h('div', { class: 'stack', hidden: !setupPasswordOpen });
   const pw1 = h('input', { type: 'password', class: 'text', placeholder: 'Passwort (mind. 8 Zeichen)', autocomplete: 'new-password' }) as HTMLInputElement;
   const pw2 = h('input', { type: 'password', class: 'text', placeholder: 'Passwort wiederholen', autocomplete: 'new-password' }) as HTMLInputElement;
-  passwordBox.append(pw1, pw2, h('button', { class: 'primary', onclick: async () => {
-    if (pw1.value.length < 8) { lockMessage = 'Das Passwort muss mindestens 8 Zeichen haben.'; render(); return; }
-    if (pw1.value !== pw2.value) { lockMessage = 'Die Passwörter stimmen nicht überein.'; render(); return; }
+  // Eingabefehler direkt bei den Feldern melden, ohne neu zu zeichnen – sonst wäre das Eingetippte weg.
+  const pwError = h('p', { class: 'error center', role: 'alert', hidden: true });
+  const reject = (text: string, field: HTMLInputElement) => { pwError.textContent = text; pwError.hidden = false; field.focus(); };
+  passwordBox.append(pw1, pw2, pwError, h('button', { class: 'primary', onclick: async () => {
+    if (pw1.value.length < 8) { reject('Das Passwort muss mindestens 8 Zeichen haben.', pw1); return; }
+    if (pw1.value !== pw2.value) { reject('Die Passwörter stimmen nicht überein.', pw2); return; }
+    pwError.hidden = true;
     await withBusy(async () => { await store.vault.setUpWithPassword(pw1.value); await enterApp(); });
   } }, 'Mit Passwort schützen'));
   return h('div', { class: 'lock-screen', role: 'main' },
@@ -129,12 +135,17 @@ function setupScreen(): HTMLElement {
       } catch (e) {
         if (e instanceof VaultError && e.reason === 'prf-unsupported') {
           lockMessage = 'Dieses Gerät kann Face ID nicht zum Verschlüsseln nutzen (ab iOS 18 möglich). Bitte stattdessen ein Passwort festlegen.';
-          passwordBox.hidden = false;
+          setupPasswordOpen = true;
           render();
         } else throw e;
       }
     }) }, icon('face'), ' Mit Face ID schützen'),
-    h('button', { class: 'text-button', onclick: (e: Event) => { passwordBox.hidden = !passwordBox.hidden; (e.target as HTMLElement).remove(); } }, 'Stattdessen ein Passwort verwenden'),
+    setupPasswordOpen ? null : h('button', { class: 'text-button', onclick: (e: Event) => {
+      setupPasswordOpen = true;
+      passwordBox.hidden = false;
+      (e.currentTarget as HTMLElement).remove();
+      pw1.focus();
+    } }, 'Stattdessen ein Passwort verwenden'),
     passwordBox);
 }
 
