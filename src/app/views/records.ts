@@ -12,6 +12,7 @@ import {
 import { calendarPage } from './calendar';
 import { doctorReportPage } from './report';
 import { travelPage } from './travel';
+import { device } from '../../shared/device';
 
 const byPerson = <T extends { personId: string }>(list: T[], p: Person) => list.filter((x) => x.personId === p.id);
 export const isCurrentMed = (m: Medication, t = today()) => (!m.start || m.start <= t) && (!m.end || m.end >= t);
@@ -272,7 +273,7 @@ function documentForm(initial: Partial<DocumentMeta> & { personId: string }, byt
           field('Notiz (optional)', textArea(d.note, (v) => { d.note = v; }, { rows: 2 })))),
         error ? h('p', { class: 'error' }, error) : null,
         h('button', { class: 'primary', disabled: busy, onclick: save }, busy ? 'Wird verschlüsselt …' : isNew ? 'Verschlüsselt speichern' : 'Änderungen speichern'),
-        isNew ? h('p', { class: 'caption pad' }, `${formatSize(d.size ?? 0)}. Das Dokument wird verschlüsselt nur auf diesem iPhone gespeichert und beim Austausch mit dem anderen iPhone mitgeschickt. Das Original danach bei Bedarf aus der Fotos-App löschen.`) : null);
+        isNew ? h('p', { class: 'caption pad' }, `${formatSize(d.size ?? 0)}. Das Dokument wird verschlüsselt nur auf ${device.diesem} gespeichert und beim Austausch mit dem anderen iPhone mitgeschickt. Das Original danach bei Bedarf aus der Fotos-App löschen.`) : null);
     },
   };
   async function save() {
@@ -293,7 +294,7 @@ export function documentPage(id: string): Page {
     loading = true;
     try {
       bytes = await store.readFile(id);
-      if (!bytes) error = 'Der Inhalt dieses Dokuments liegt auf diesem iPhone nicht vor (z. B. noch nicht per Austausch empfangen).';
+      if (!bytes) error = `Der Inhalt dieses Dokuments liegt auf ${device.diesem} nicht vor (z. B. noch nicht per Austausch empfangen).`;
       else if (meta.mime.startsWith('image/')) url = objectURL(bytes, meta.mime);
     } catch (e) { error = message(e); }
     loading = false;

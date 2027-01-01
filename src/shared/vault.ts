@@ -104,7 +104,7 @@ async function passkeySecret(credentialId: Uint8Array, salt: Uint8Array): Promis
 }
 
 export class VaultError extends Error {
-  constructor(readonly reason: 'prf-unsupported' | 'cancelled' | 'wrong-password' | 'no-keys' | 'locked') { super(reason); }
+  constructor(readonly reason: 'prf-unsupported' | 'cancelled' | 'confirm' | 'wrong-password' | 'no-keys' | 'locked') { super(reason); }
 }
 
 function mapAuthError(e: unknown): never {
@@ -132,8 +132,11 @@ export class Vault {
     return { passkey: !!k?.passkey, password: !!k?.password };
   }
 
-  /** Ersteinrichtung mit Passkey (Face ID). Zwei Abfragen: Passkey anlegen, dann Schlüssel ableiten. */
-  async setUpWithPasskey(): Promise<void> {
+  /** Angelegter Passkey, dessen Schlüssel noch nicht abgeleitet ist (nur bis zum Neuladen der Seite). */
+  private pendingCredential: Uint8Array | null = null;
+  private confirmAsked = false;
+
+  private async createPasskey(): Promise<Uint8Array> {
     let credential: PublicKeyCredential | null;
     try {
       credential = await navigator.credentials.create({
@@ -151,10 +154,25 @@ export class Vault {
     if (!credential) throw new VaultError('cancelled');
     const ext = credential.getClientExtensionResults() as any;
     if (ext?.prf?.enabled === false) throw new VaultError('prf-unsupported');
-    const credentialId = new Uint8Array(credential.rawId);
+    return new Uint8Array(credential.rawId);
+  }
+
+  /** Ersteinrichtung mit Passkey (Face ID). Zwei Abfragen: Passkey anlegen, dann Schlüssel ableiten. */
+  async setUpWithPasskey(): Promise<void> {
+    // Passkey schon angelegt, nur die zweite Abfrage fehlte? Dann keinen weiteren anlegen.
+    const credentialId = this.pendingCredential ?? await this.createPasskey();
+    this.pendingCredential = credentialId;
     const salt = random(32);
     let secret: ArrayBuffer;
-    try { secret = await passkeySecret(credentialId, salt); } catch (e) { mapAuthError(e); }
+    try { secret = await passkeySecret(credentialId, salt); } catch (e) {
+      // Safari erlaubt die zweite Abfrage teils nur nach einem eigenen Klick – der nächste Versuch macht hier weiter.
+      if (e instanceof DOMException && e.name === 'NotAllowedError' && !this.confirmAsked) { this.confirmAsked = true; throw new VaultError('confirm'); }
+      this.pendingCredential = null;
+      this.confirmAsked = false;
+      mapAuthError(e);
+    }
+    this.pendingCredential = null;
+    this.confirmAsked = false;
     const kek = await kekFromSecret(secret, salt, APP.passkeyInfo);
     const existing = await this.keys();
     const dataKeyRaw = this.key ? null : random(32);

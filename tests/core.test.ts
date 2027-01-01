@@ -20,6 +20,8 @@ import { decryptExchangeWithFiles } from '../src/core/exchange';
 import type { Measurement } from '../src/core/model';
 import { notfallSheets } from '../src/core/handoff';
 import { readHandoff } from '../src/shared/handoff';
+import { deviceKind, deviceText, setupProblem, unlockProblem } from '../src/shared/device';
+import { VaultError } from '../src/shared/vault';
 
 const tests: [string, () => void | Promise<void>][] = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -420,6 +422,27 @@ test('Weitergabe an den Notfallordner', () => {
   assert.deepEqual(head, ['Name', 'Allergien', 'Vorerkrankungen', 'Medikamente', 'Hausarzt']);
   assert.deepEqual(p1, ['Testperson', 'Penicillin (Hautausschlag)', 'Bluthochdruck', 'Ramipril, 5 mg morgens, gegen Bluthochdruck', 'Dr. Neu']);
   assert.deepEqual(p2, ['Ohne Angaben', undefined, undefined, undefined, undefined]);
+});
+
+test('Gerät und Entsperrung: Bezeichnungen und Hilfe bei Fehlern', () => {
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15';
+  const iphone = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1';
+  assert.equal(deviceKind(iphone, 5), 'iphone');
+  assert.equal(deviceKind(mac, 0), 'mac');
+  assert.equal(deviceKind(mac, 5), 'ipad', 'iPads melden sich als Mac');
+  assert.equal(deviceKind('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 0), 'other');
+  const m = deviceText('mac'), i = deviceText('iphone');
+  assert.deepEqual([m.bio, m.diesem, i.bio, i.diesem], ['Touch ID', 'diesem Mac', 'Face ID', 'diesem iPhone']);
+  assert.match(setupProblem(new VaultError('cancelled'), false, m)!, /zugeklappt.*Schlüsselbund.*Passwort festlegen/);
+  assert.match(setupProblem(new VaultError('cancelled'), false, i)!, /^Face ID wurde abgebrochen.*Passwort festlegen/);
+  assert.match(setupProblem(new VaultError('confirm'), false, m)!, /„Mit Touch ID schützen“/);
+  assert.match(setupProblem(new VaultError('confirm'), true, m)!, /„Touch ID einrichten“ tippen\.$/);
+  assert.match(setupProblem(new VaultError('prf-unsupported'), false, i)!, /ab iOS 18/);
+  assert.equal(setupProblem(new DOMException('voll', 'QuotaExceededError'), false, m), null, 'Speicherfehler ist kein Touch-ID-Problem');
+  assert.equal(setupProblem(new Error('x'), false, m), null);
+  assert.equal(unlockProblem(new VaultError('wrong-password'), true, m), 'Falsches Passwort.');
+  assert.match(unlockProblem(new VaultError('cancelled'), true, m), /^Touch ID wurde abgebrochen.*Passwort eingeben/);
+  assert.doesNotMatch(unlockProblem(new VaultError('cancelled'), false, i), /Passwort/);
 });
 
 for (const [name, fn] of tests) {

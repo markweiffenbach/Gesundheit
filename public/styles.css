@@ -243,6 +243,7 @@ table.grid th { font-weight: 600; white-space: normal; max-width: 110px; vertica
 }
 .import { overflow-y: auto; height: 100%; min-height: 0; }
 .lock-screen h1, .import h1 { font-size: 30px; font-weight: 700; text-align: center; }
+.lock-screen input.text { background: var(--card); border: 1px solid var(--separator); padding: 12px 14px; }
 .lock-hero { display: flex; justify-content: center; }
 
 /* Vollbild-Diagramm & Dialoge */

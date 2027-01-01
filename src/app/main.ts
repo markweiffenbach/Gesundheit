@@ -10,6 +10,7 @@ import { recordsPage } from './views/records';
 import { vaccinesPage } from './views/vaccines';
 import { valuesPage } from './views/values';
 import { requestPersistence } from '../shared/persist';
+import { device, setupProblem, unlockProblem } from '../shared/device';
 
 type Tab = 'overview' | 'vaccines' | 'values' | 'checkups' | 'records' | 'data';
 const TABS: { id: Tab; label: string; icon: string; page: () => Page }[] = [
@@ -124,22 +125,21 @@ function setupScreen(): HTMLElement {
   return h('div', { class: 'lock-screen', role: 'main' },
     h('div', { class: 'lock-hero' }, icon('heart', 'icon hero')),
     h('h1', null, 'Gesundheit'),
-    h('p', { class: 'sub center' }, 'Impfungen, Blutwerte und Vorsorge – einmal einrichten: Die Daten werden auf diesem iPhone verschlüsselt gespeichert und nur mit Face ID (oder einem Passwort) geöffnet.'),
+    h('p', { class: 'sub center' }, `Impfungen, Blutwerte und Vorsorge – einmal einrichten: Die Daten werden auf ${device.diesem} verschlüsselt gespeichert und nur mit ${device.bio} (oder einem Passwort) geöffnet.`),
     securityList(),
     lockMessage ? h('p', { class: 'error center' }, lockMessage) : null,
     h('div', { class: 'grow' }),
     h('button', { class: 'primary', disabled: busy, onclick: () => withBusy(async () => {
-      try {
-        await store.vault.setUpWithPasskey();
-        await enterApp();
-      } catch (e) {
-        if (e instanceof VaultError && e.reason === 'prf-unsupported') {
-          lockMessage = 'Dieses Gerät kann Face ID nicht zum Verschlüsseln nutzen (ab iOS 18 möglich). Bitte stattdessen ein Passwort festlegen.';
-          setupPasswordOpen = true;
-          render();
-        } else throw e;
+      try { await store.vault.setUpWithPasskey(); }
+      catch (e) {
+        const problem = setupProblem(e);
+        if (!problem) throw e;
+        lockMessage = problem;
+        setupPasswordOpen = true; // gleich das Passwort als Ausweg anbieten
+        return;
       }
-    }) }, icon('face'), ' Mit Face ID schützen'),
+      await enterApp();
+    }) }, icon(device.icon), ` Mit ${device.bio} schützen`),
     setupPasswordOpen ? null : h('button', { class: 'text-button', onclick: (e: Event) => {
       setupPasswordOpen = true;
       passwordBox.hidden = false;
@@ -151,8 +151,8 @@ function setupScreen(): HTMLElement {
 
 function securityList(): HTMLElement {
   return h('div', { class: 'card stack small' },
-    h('div', { class: 'row plain' }, icon('phone', 'icon accent'), 'Daten bleiben nur auf diesem iPhone'),
-    h('div', { class: 'row plain' }, icon('lock', 'icon accent'), 'Verschlüsselt mit AES-256, Schlüssel nur per Face ID bzw. Passwort'),
+    h('div', { class: 'row plain' }, icon('phone', 'icon accent'), `Daten bleiben nur auf ${device.diesem}`),
+    h('div', { class: 'row plain' }, icon('lock', 'icon accent'), `Verschlüsselt mit AES-256, Schlüssel nur per ${device.bio} bzw. Passwort`),
     h('div', { class: 'row plain' }, icon('wifioff', 'icon accent'), 'Kein Upload, kein Server, keine Analyse-Tools'),
     h('div', { class: 'row plain' }, icon('sync', 'icon accent'), 'Austausch mit dem anderen iPhone nur verschlüsselt per AirDrop'));
 }
@@ -164,11 +164,11 @@ function lockScreen(): HTMLElement {
   const view = h('div', { class: 'lock-screen', role: 'main' },
     h('div', { class: 'lock-hero' }, icon('heart', 'icon hero')),
     h('h1', null, 'Gesundheit'),
-    h('p', { class: 'sub center' }, 'Eure Daten liegen verschlüsselt nur auf diesem iPhone.'),
+    h('p', { class: 'sub center' }, `Eure Daten liegen verschlüsselt nur auf ${device.diesem}.`),
     lockMessage ? h('p', { class: 'error center' }, lockMessage) : null,
     h('div', { class: 'grow' }));
   void store.vault.methods().then((m) => {
-    if (m.passkey) view.append(h('button', { class: 'primary', disabled: busy, onclick: unlockPasskey }, icon('face'), ' Mit Face ID entsperren'));
+    if (m.passkey) view.append(h('button', { class: 'primary', disabled: busy, onclick: unlockPasskey }, icon(device.icon), ` Mit ${device.bio} entsperren`));
     if (m.password) view.append(pw, h('button', { class: m.passkey ? 'secondary' : 'primary', disabled: busy, onclick: unlockPassword }, 'Mit Passwort entsperren'));
   });
   return view;
@@ -184,7 +184,7 @@ async function withBusy(fn: () => Promise<void>) {
     await fn();
   } catch (e) {
     if (e instanceof VaultError) {
-      lockMessage = e.reason === 'wrong-password' ? 'Falsches Passwort.' : e.reason === 'cancelled' ? 'Entsperren abgebrochen.' : 'Entsperren fehlgeschlagen.';
+      lockMessage = unlockProblem(e, (await store.vault.methods()).password);
     } else lockMessage = message(e);
   } finally {
     busy = false;

@@ -14,6 +14,7 @@ import { excelPage } from './excel';
 import { diseasePage, vaccinationForm } from './vaccines';
 import { addValuesMenu, analytePage } from './values';
 import { isActiveCondition, isCurrentMed, visitForm } from './records';
+import { device } from '../../shared/device';
 
 export const overviewPage = (): Page => ({
   id: 'overview', title: 'Gesundheit', large: true,
@@ -31,7 +32,7 @@ function backupBanner(): HTMLElement | null {
   const days = store.daysSinceBackup();
   return h('button', { class: 'banner warn backup-banner', onclick: () => navigate(exchangePage()) }, icon('archive', 'icon big'),
     h('div', { class: 'grow' }, h('div', { class: 'strong' }, days === null ? 'Noch keine Sicherung' : `Letzte Sicherung vor ${days} Tagen`),
-      h('p', { class: 'sub' }, 'Die Daten liegen nur auf diesem iPhone. Jetzt eine verschlüsselte Sicherung per AirDrop ans andere iPhone senden oder in „Dateien“ sichern.')),
+      h('p', { class: 'sub' }, `Die Daten liegen nur auf ${device.diesem}. Jetzt eine verschlüsselte Sicherung per AirDrop ans andere iPhone senden oder in „Dateien“ sichern.`)),
     icon('back', 'icon chevron'));
 }
 
@@ -39,7 +40,7 @@ function welcome(): HTMLElement {
   return h('div', { class: 'page stack' },
     card(h('div', { class: 'lock-hero' }, icon('heart', 'icon hero')),
       h('h2', { class: 'center' }, 'Willkommen'),
-      h('p', { class: 'sub center' }, 'Hier sammelt ihr Impfungen, Blutwerte, Messwerte und Vorsorgetermine – verschlüsselt nur auf diesem iPhone.')),
+      h('p', { class: 'sub center' }, `Hier sammelt ihr Impfungen, Blutwerte, Messwerte und Vorsorgetermine – verschlüsselt nur auf ${device.diesem}.`)),
     h('button', { class: 'primary', onclick: () => navigate(personForm({})) }, icon('plus'), ' Erste Person anlegen'),
     h('button', { class: 'secondary', onclick: () => navigate(excelPage()) }, icon('download'), ' Aus Excel-Datei übernehmen'),
     h('button', { class: 'secondary', onclick: () => navigate(exchangePage()) }, icon('sync'), ' Daten vom anderen iPhone übernehmen'),
