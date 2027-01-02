@@ -121,8 +121,10 @@ export function trendChart(points: Measurement[], person: Person, decimals: numb
   if (pts.length > 1) {
     root.appendChild(svg('polyline', { points: pts.map((p) => `${x(p.t)},${y(p.v)}`).join(' '), fill: 'none', stroke: C.series(), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
   }
-  for (const p of pts) {
-    root.appendChild(svg('circle', { cx: x(p.t), cy: y(p.v), r: 5, fill: LEVEL_COLOR[p.e.level], stroke: C.surface(), 'stroke-width': 2 }));
+  // Viele Messungen (z. B. aus Apple Health): kleinere Punkte ohne Rand, bei sehr vielen nur Linie und letzter Punkt
+  const many = pts.length > 40;
+  for (const p of pts.length > 200 ? pts.slice(-1) : pts) {
+    root.appendChild(svg('circle', { cx: x(p.t), cy: y(p.v), r: many ? 2.5 : 5, fill: LEVEL_COLOR[p.e.level], stroke: C.surface(), 'stroke-width': many ? 0 : 2 }));
   }
   // Fadenkreuz & Tooltip
   const cross = svg('line', { y1: T, y2: PH - B, stroke: C.axis(), 'stroke-width': 1, opacity: 0 });

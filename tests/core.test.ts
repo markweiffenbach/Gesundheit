@@ -22,6 +22,9 @@ import { notfallSheets } from '../src/core/handoff';
 import { readHandoff } from '../src/shared/handoff';
 import { deviceKind, deviceText, setupProblem, unlockProblem } from '../src/shared/device';
 import { VaultError } from '../src/shared/vault';
+import { deflateRawSync } from 'node:zlib';
+import { HealthImportError, planHealthImport, readHealthFile, span } from '../src/core/healthimport';
+import { reportsOf } from '../src/core/summary';
 
 const tests: [string, () => void | Promise<void>][] = [];
 const test = (name: string, fn: () => void | Promise<void>) => tests.push([name, fn]);
@@ -398,6 +401,120 @@ test('Excel-Export: zurück übernehmen ohne Änderungen, Löschen und Überschr
   const warn = overwrittenSince(planImport(tables, changed), changed, 100);
   assert.equal(warn.length, 1);
   assert.match(warn[0], /^Arztbesuch Dr\. Erfunden, 01\.03\.2026 \(.+\) – in der App angelegt oder geändert, würde entfernt$/);
+});
+
+// ---------- Apple Health & Withings ----------
+
+function zip(files: Record<string, string>): Blob {
+  const local: Buffer[] = [], dir: Buffer[] = [];
+  let offset = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const nm = Buffer.from(name), raw = Buffer.from(text), data = deflateRawSync(raw);
+    const l = Buffer.alloc(30); l.writeUInt32LE(0x04034b50, 0); l.writeUInt16LE(8, 8); l.writeUInt16LE(nm.length, 26);
+    const c = Buffer.alloc(46); c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(data.length, 20); c.writeUInt32LE(raw.length, 24);
+    c.writeUInt16LE(nm.length, 28); c.writeUInt32LE(offset, 42);
+    local.push(l, nm, data); dir.push(c, nm); offset += 30 + nm.length + data.length;
+  }
+  const d = Buffer.concat(dir), e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(Object.keys(files).length, 10); e.writeUInt32LE(d.length, 12); e.writeUInt32LE(offset, 16);
+  return new Blob([Buffer.concat([...local, d, e])]);
+}
+const rec = (type: string, unit: string, date: string, value: string) =>
+  ` <Record type="HKQuantityTypeIdentifier${type}" sourceName="Waage &amp; Co" device="&lt;&lt;HKDevice: 0x1>, name:Testgerät>" unit="${unit}" creationDate="${date} 08:00:00 +0200" startDate="${date} 07:59:00 +0200" endDate="${date} 07:59:00 +0200" value="${value}"/>\n`;
+const appleXML = (body: string) => `<?xml version="1.0"?>\n<!DOCTYPE HealthData [\n<!ELEMENT Record (MetadataEntry*)>\n]>\n<HealthData locale="de_DE">\n <Me HKCharacteristicTypeIdentifierDateOfBirth="1962-05-20" HKCharacteristicTypeIdentifierBiologicalSex="HKBiologicalSexMale"/>\n${body}</HealthData>\n`;
+const near = (a: number, b: number) => assert.ok(Math.abs(a - b) < 1e-6, `${a} ≠ ${b}`);
+
+test('Apple Health: Export.zip lesen, Einheiten, doppelte Blutdruckwerte', async () => {
+  const bp = rec('BloodPressureSystolic', 'mmHg', '2026-12-01', '128') + rec('BloodPressureDiastolic', 'mmHg', '2026-12-01', '82');
+  const steps = rec('StepCount', 'count', '2026-12-01', '50').repeat(12_000); // mehrere Lese-Stücke
+  const xml = appleXML(rec('BodyMass', 'kg', '2026-11-30', '80.4') + steps + rec('BodyMass', 'lb', '2026-12-01', '176.4') + bp
+    + `<Correlation type="HKCorrelationTypeIdentifierBloodPressure">${bp}</Correlation>` + rec('OxygenSaturation', '%', '2026-12-01', '0.97')
+    + rec('BodyFatPercentage', '%', '2026-12-01', '0.215') + rec('RestingHeartRate', 'count/min', '2026-12-01', '58') + rec('HeartRate', 'count/min', '2026-12-01', '140')
+    + rec('BodyMass', 'kg', '2026-12-02', '4'));
+  for (const f of [zip({ 'apple_health_export/Export.xml': xml, 'apple_health_export/export_cda.xml': '<ClinicalDocument/>' }), new Blob([xml])]) {
+    const r = await readHealthFile(f);
+    assert.equal(r.source, 'apple'); assert.equal(r.birthDate, '1962-05-20'); assert.deepEqual(r.warnings, []);
+    assert.equal(r.rejected, 1, '4 kg ist unplausibel');
+    const of = (id: string) => r.readings.filter((x) => x.analyteId === id);
+    assert.deepEqual(['weight', 'bp_sys', 'bp_dia', 'spo2', 'bodyfat', 'pulse'].map((id) => of(id).length), [2, 1, 1, 1, 1, 1]);
+    near(of('spo2')[0].value, 97); near(of('bodyfat')[0].value, 21.5); near(of('weight')[1].value, 176.4 * 0.45359237);
+    assert.equal(of('pulse')[0].value, 58);
+  }
+  // Umlaute und Einträge dürfen an jeder Stelle der Stückgrenze liegen
+  for (let pad = 0; pad < 400; pad += 7) {
+    const s = appleXML(' '.repeat(1024 * 1024 - 900 + pad) + rec('BodyMass', 'kg', '2026-12-01', '80') + rec('BodyMass', 'kg', '2026-12-02', '81'));
+    assert.equal((await readHealthFile(new Blob([s]))).readings.length, 2, `Versatz ${pad}`);
+  }
+  await assert.rejects(readHealthFile(new Blob(['<html></html>'])), HealthImportError);
+  await assert.rejects(readHealthFile(zip({ 'a.txt': 'x' })), HealthImportError);
+  const whole = zip({ 'Export.xml': xml });
+  await assert.rejects(readHealthFile(whole.slice(0, whole.size - 200)), HealthImportError);
+  assert.equal((await readHealthFile(new Blob([xml.slice(0, -20)]))).warnings.length, 1, 'abgeschnittene Datei wird gemeldet');
+});
+
+test('Withings: ZIP und CSV, englisch und deutsch', async () => {
+  const r = await readHealthFile(zip({
+    'weight.csv': 'Date,"Weight (kg)","Fat mass (kg)","Bone mass (kg)","Muscle mass (kg)","Hydration (kg)",Comments\n"2026-12-01 07:10:00",80.00,16.00,3.1,60.5,,"nüchtern, morgens"\n"2026-12-02 07:10:00",81.00,,,,,\n',
+    'bp.csv': 'Date,"Heart rate",Systolic,Diastolic,Comments\n"2026-12-01 07:15:00",61,131,84,\n',
+    'raw_hr_hr.csv': 'start,duration,value\n2026-12-01T00:00:00+01:00,[60],[55]\n', 'activities.csv': 'date,Steps\n2026-12-01,5000\n',
+  }));
+  assert.equal(r.source, 'withings');
+  assert.deepEqual(r.readings.map((x) => [x.analyteId, x.value]), [['weight', 80], ['bodyfat', 20], ['muscle', 60.5], ['weight', 81], ['bp_sys', 131], ['bp_dia', 84], ['pulse', 61]]);
+  const de = await readHealthFile(new File(['\uFEFFDatum;"Gewicht (kg)";"Fettmasse (kg)"\n01.12.2026 07:10;80,5;16,1\n'], 'gewicht.csv'));
+  assert.deepEqual(de.readings.map((x) => [x.date, x.analyteId, Math.round(x.value * 10) / 10]), [['2026-12-01', 'weight', 80.5], ['2026-12-01', 'bodyfat', 20]]);
+  await assert.rejects(readHealthFile(new File(['Name,Ort\na,b\n'], 'x.csv')), /Gefunden: name, ort/);
+});
+
+test('Gesundheitsdaten: Mittelwerte, erneutes Übernehmen, zweite Quelle, Änderungen und Löschungen bleiben', () => {
+  assert.deepEqual(span('2026-12-11', 'w'), ['2026-12-07', '2026-12-13']);
+  assert.deepEqual(span('2026-12-13', 'w'), ['2026-12-07', '2026-12-13']);
+  assert.deepEqual(span('2026-02-11', 'm'), ['2026-02-01', '2026-02-28']);
+  const data: HealthData = { ...emptyData(), persons: [person({ heightCm: 180 })] };
+  const days: [string, number][] = [['2026-11-30', 80], ['2026-12-02', 81], ['2026-12-08', 82], ['2026-12-10', 82.5], ['2027-01-01', 90]];
+  const file = (source: 'apple' | 'withings', d = days) => ({ source, rejected: 0, warnings: [], readings: d.map(([date, value]) => ({ analyteId: 'weight', date, value })) });
+  const opt = { personId: 'p1', interval: 'w' as const };
+  const apply = (pl: ReturnType<typeof planHealthImport>) => {
+    const m = new Map(data.measurements.map((x) => [x.id, x]));
+    for (const u of pl.upserts) m.set(u.id, { ...u, updatedAt: 5 });
+    for (const id of pl.removals) m.set(id, { id, personId: 'p1', updatedAt: 5, deleted: true } as Measurement);
+    data.measurements = [...m.values()];
+  };
+  const first = planHealthImport(file('apple'), opt, data, TODAY);
+  assert.deepEqual(first.upserts.map((m) => [m.date, m.value]), [['2026-12-02', 80.5], ['2026-12-10', 82.3]], 'Zukunft ignoriert');
+  apply(first);
+  const again = planHealthImport(file('apple'), opt, data, TODAY);
+  assert.deepEqual([again.upserts.length, again.removals.length, again.stats[0].unchanged], [0, 0, 2]);
+  assert.equal(planHealthImport(file('apple'), { ...opt, from: '2026-12-09' }, data, TODAY).stats[0].values, 1, 'angebrochene Woche vollständig');
+  // Andere Quelle: gleiche Wochen werden nicht doppelt angelegt, auch bei anderem Abstand
+  assert.equal(planHealthImport(file('withings'), opt, data, TODAY).covered, 2);
+  assert.deepEqual([planHealthImport(file('withings'), { ...opt, interval: 'd' }, data, TODAY).upserts.length], [0]);
+  // Andere Person ist unabhängig
+  assert.equal(planHealthImport(file('apple'), { ...opt, personId: 'p2' }, data, TODAY).upserts.length, 2);
+  // Nur im Verlauf, nicht als Befund
+  assert.equal(seriesOf(data.persons[0], data).find((s) => s.analyteId === 'bmi')!.points.length, 2);
+  assert.equal(reportsOf(data.persons[0], data).length, 0);
+  // Von Hand geändert bzw. gelöscht
+  const [a, b] = data.measurements;
+  data.measurements = [{ ...a, value: 79 }, { id: b.id, personId: 'p1', updatedAt: 6, deleted: true } as Measurement];
+  const kept = planHealthImport(file('apple'), opt, data, TODAY);
+  assert.deepEqual([kept.upserts.length, kept.edited, kept.deleted], [0, 1, 1]);
+  assert.equal(planHealthImport(file('apple'), { ...opt, restore: true }, data, TODAY).upserts.length, 1);
+  // Anderer Abstand ersetzt die alten Werte
+  data.measurements = []; apply(first);
+  const daily = planHealthImport(file('apple'), { ...opt, interval: 'd' }, data, TODAY);
+  assert.deepEqual([daily.upserts.length, daily.removals.length], [4, 2]);
+  apply(daily);
+  const weekly = planHealthImport(file('apple'), opt, data, TODAY);
+  assert.deepEqual([weekly.upserts.length, weekly.removals.length, weekly.deleted], [2, 4, 0]);
+});
+
+test('Gesundheitsdaten: Excel hin und zurück ohne Änderungen', async () => {
+  const data: HealthData = { ...emptyData(), persons: [person()] };
+  const readings = ['weight', 'bodyfat', 'muscle', 'bp_sys', 'bp_dia', 'pulse', 'spo2', 'waist'].map((analyteId) => ({ analyteId, date: '2026-12-01', value: 70.4 }));
+  data.measurements = planHealthImport({ source: 'apple', readings, rejected: 0, warnings: [] }, { personId: 'p1', interval: 'w' }, data, TODAY).upserts.map((m) => ({ ...m, updatedAt: 1 }));
+  const back = planImport(await readTables(exportXlsx(data, TODAY)), data);
+  assert.deepEqual([back.stats.measurements.unchanged, back.stats.measurements.updated, back.stats.measurements.added, back.stats.measurements.removed], [8, 0, 0, 0]);
+  assert.deepEqual(back.warnings, []);
 });
 
 let failed = 0;

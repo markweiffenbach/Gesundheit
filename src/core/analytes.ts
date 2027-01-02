@@ -76,6 +76,10 @@ export const ANALYTES: Analyte[] = [
   { id: 'spo2', name: 'Sauerstoffsättigung', short: 'SpO₂', aliases: ['SpO2', 'Sauerstoffsättigung'], category: 'Vitalwerte', unit: '%', decimals: 0, vital: true, ref: { all: [95, 100] },
     about: 'Anteil des mit Sauerstoff beladenen roten Blutfarbstoffs, gemessen mit einem Fingerclip.',
     low: 'Werte unter 92 % sollten ärztlich abgeklärt werden.' },
+  { id: 'bodyfat', name: 'Körperfettanteil', short: 'Körperfett', aliases: ['Körperfett', 'Fettanteil'], category: 'Vitalwerte', unit: '%', decimals: 1, vital: true,
+    about: 'Anteil des Körperfetts am Gewicht. Waagen schätzen ihn über den elektrischen Widerstand; der Wert schwankt mit dem Wasserhaushalt. Aussagekräftig ist deshalb der Verlauf auf derselben Waage, nicht der einzelne Wert.' },
+  { id: 'muscle', name: 'Muskelmasse', aliases: ['Muskelmasse'], category: 'Vitalwerte', unit: 'kg', decimals: 1, vital: true,
+    about: 'Von der Waage geschätzte Muskelmasse. Wie beim Körperfett zählt der Verlauf auf derselben Waage.' },
 
   // ---------- Blutbild ----------
   { id: 'hb', name: 'Hämoglobin', short: 'Hb', aliases: ['Hämoglobin', 'Haemoglobin', 'Hämoglobin (Hb)', 'Hb', 'HGB'], category: 'Blutbild', unit: 'g/dl',

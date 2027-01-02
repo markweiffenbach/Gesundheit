@@ -3,6 +3,7 @@ import { ANALYTES, CATEGORIES, Evaluation, analyte, analyteCategory, analyteName
 import { checkupStatus } from './checkups';
 import { ISODate, daysBetween, formatDE } from './dates';
 import { HealthData, Measurement, Person, alive } from './model';
+import { isFromHealth } from './healthimport';
 import { detectTrend, isRecent } from './trends';
 import { VaxLevel, vaccinationStatus } from './vaccines';
 
@@ -22,7 +23,10 @@ export interface Series { analyteId: string; name: string; category: string; poi
 
 export function seriesOf(person: Person, data: HealthData): Series[] {
   const groups = new Map<string, Measurement[]>();
-  for (const m of measurementsOf(person, data)) groups.set(m.analyteId, [...(groups.get(m.analyteId) ?? []), m]);
+  for (const m of measurementsOf(person, data)) {
+    const g = groups.get(m.analyteId);
+    if (g) g.push(m); else groups.set(m.analyteId, [m]);
+  }
   const out: Series[] = [];
   for (const [id, points] of groups) {
     const latest = points[points.length - 1];
@@ -35,10 +39,12 @@ export function seriesOf(person: Person, data: HealthData): Series[] {
 
 export interface Report { key: string; date: ISODate; source?: string; items: Measurement[] }
 
-/** Befunde: Werte gruppiert nach batchId (bzw. Datum + Quelle). Neueste zuerst. */
+/** Befunde: Werte gruppiert nach batchId (bzw. Datum + Quelle). Neueste zuerst. Werte aus Apple Health und Withings
+ *  erscheinen nur im Verlauf, sonst gingen die Laborbefunde in der Liste unter. */
 export function reportsOf(person: Person, data: HealthData): Report[] {
   const map = new Map<string, Report>();
   for (const m of measurementsOf(person, data)) {
+    if (isFromHealth(m.id)) continue;
     const key = m.batchId ?? `${m.date}|${m.source ?? ''}`;
     const r = map.get(key) ?? { key, date: m.date, source: m.source, items: [] };
     r.items.push(m);

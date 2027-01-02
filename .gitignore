@@ -6,6 +6,10 @@
 *.xlsm
 *.xls
 *.csv
+# Exporte aus Apple Health und Withings
+*.zip
+[Ee]xport*.xml
+apple_health_export/
 *.numbers
 *.ods
 # Ausnahme: Testdatei mit frei erfundenen Daten für den Excel-Import

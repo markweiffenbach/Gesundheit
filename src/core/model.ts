@@ -55,6 +55,8 @@ export interface Measurement extends Rec {
   /** Werte eines Befunds teilen sich eine batchId. */
   batchId?: string;
   note?: string;
+  /** Aus Apple Health oder Withings übernommener Wert. Weicht `value` davon ab, wurde er danach von Hand geändert. */
+  imported?: number;
 }
 
 export interface Checkup extends Rec {

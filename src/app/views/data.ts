@@ -3,6 +3,7 @@ import { formatDE, isValidISO, todayISO } from '../../core/dates';
 import type { Indication, Person, Sex } from '../../core/model';
 import { INDICATIONS } from '../../core/vaccines';
 import { excelPage } from './excel';
+import { healthPage } from './health';
 import { handoffFile, notfallSheets } from '../../core/handoff';
 import { XLSX_MIME } from '../../shared/xlsxwrite';
 import { h, icon, parseNumber } from '../dom';
@@ -29,6 +30,9 @@ export const dataPage = (): Page => ({
       section('Excel-Datei',
         navRow([icon('download', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Excel-Datei übernehmen oder sichern'),
           h('div', { class: 'caption' }, 'Z. B. „Gesundheit.xlsx“ in Google Drive – in beide Richtungen'))], () => navigate(excelPage()))),
+      section('Apple Health & Withings',
+        navRow([icon('heart', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'Messwerte übernehmen'),
+          h('div', { class: 'caption' }, 'Gewicht, Blutdruck, Ruhepuls und mehr aus der Export-Datei'))], () => navigate(healthPage()))),
       section('An andere Apps weitergeben',
         navRow([icon('share', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, 'An den Notfallordner'),
           h('div', { class: 'caption' }, 'Allergien, Vorerkrankungen, Medikamente und Hausarzt je Person'))], handOffNotfall),

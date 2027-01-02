@@ -31,6 +31,13 @@ Eine Zeile, die genau so aussieht, wie die App sie schreiben würde, gilt als un
 seit dem letzten Abgleich in der App bearbeitete Einträge überschrieben oder entfernt würden. Dokumente und Zielwerte bleiben nur
 in der App.
 
+**Import aus Apple Health und Withings:** *Daten → Apple Health & Withings* liest die `Export.zip` der Health-App oder den
+ZIP-/CSV-Export von Withings (`src/core/healthimport.ts`). Übernommen werden Gewicht, Körperfett, Muskelmasse (Withings),
+Taillenumfang (Apple), Blutdruck, Ruhepuls und Sauerstoffsättigung als Mittelwert je Tag, Woche (Standard) oder Monat. Die Datei
+wird stückweise gelesen, auch große Exporte passen so in den Speicher. Erneutes Übernehmen erzeugt keine Doppelungen; für
+Zeiträume, die schon aus der anderen Quelle stammen, wird nichts doppelt angelegt. In der App geänderte oder gelöschte Werte
+bleiben so. Die Werte erscheinen im Verlauf, aber nicht in der Liste der Befunde.
+
 **Weitergabe an den Notfallordner:** *Daten → An andere Apps weitergeben* erzeugt je Person aktuelle Allergien (mit Reaktion),
 Vorerkrankungen, Medikamente (mit Dosierung) und den zuletzt besuchten Hausarzt als Excel-Datei im Import-Aufbau des Notfallordners
 (`src/core/handoff.ts`). Dort ändert sie nur diese Personenangaben; leere Angaben überschreiben nichts.

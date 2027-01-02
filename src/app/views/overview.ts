@@ -57,7 +57,7 @@ function personCard(p: Person): HTMLElement {
   const chk = checkupStatus(p, store.list<Checkup>('checkups'), t).filter((s) => s.applicable);
   const chkOpen = chk.filter((s) => ['due', 'soon', 'open'].includes(s.level)).length;
   const series = seriesOf(p, data);
-  const reports = reportsOf(p, data).filter((r) => r.items.some((m) => !['bp_sys', 'bp_dia', 'pulse', 'weight', 'bmi', 'waist', 'spo2'].includes(m.analyteId)));
+  const reports = reportsOf(p, data).filter((r) => r.items.some((m) => !['bp_sys', 'bp_dia', 'pulse', 'weight', 'bmi', 'waist', 'spo2', 'bodyfat', 'muscle'].includes(m.analyteId)));
   const abnormal = series.filter((s) => s.evaluation.level === 'warn' || s.evaluation.level === 'bad').length;
   const latest = (id: string) => series.find((s) => s.analyteId === id);
   const sys = latest('bp_sys'), dia = latest('bp_dia'), weight = latest('weight'), bmiS = latest('bmi');

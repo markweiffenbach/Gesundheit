@@ -1,7 +1,7 @@
 // Zentrale App-Daten: alle Datensätze (entschlüsselt nur im Speicher, solange die App entsperrt ist).
 import { FileMap, decryptExchangeWithFiles, encryptExchange } from '../core/exchange';
 import { mergeData, MergeStats } from '../core/merge';
-import { COLLECTIONS, Collection, DocumentMeta, HealthData, Person, Rec, alive, emptyData, isHealthData, normalizeData, uid } from '../core/model';
+import { COLLECTIONS, Collection, DocumentMeta, HealthData, Measurement, Person, Rec, alive, emptyData, isHealthData, normalizeData, uid } from '../core/model';
 import type { ImportPlan } from '../core/xlsximport';
 import { Vault } from '../shared/vault';
 
@@ -170,6 +170,25 @@ export class HealthStore {
       for (const id of plan.removals[c]) this.markDeleted(c, id, now);
     }
     if (!this.selected && this.persons.length) this.prefs.personId = this.persons[0].id;
+    await this.persist();
+    this.emit();
+  }
+
+  /** Übernimmt viele Messwerte auf einmal (Apple Health, Withings; siehe core/healthimport). */
+  async applyMeasurements(upserts: Omit<Measurement, 'updatedAt'>[], removeIds: string[]) {
+    if (!this.data) throw new Error('gesperrt');
+    const now = Date.now();
+    const list = this.data.measurements;
+    const index = new Map(list.map((m, i) => [m.id, i]));
+    for (const rec of upserts) {
+      const i = index.get(rec.id);
+      if (i === undefined) { index.set(rec.id, list.length); list.push({ ...rec, updatedAt: now }); }
+      else list[i] = { ...rec, updatedAt: now };
+    }
+    for (const id of removeIds) {
+      const i = index.get(id);
+      if (i !== undefined) list[i] = { id, updatedAt: now, deleted: true, personId: list[i].personId } as Measurement;
+    }
     await this.persist();
     this.emit();
   }

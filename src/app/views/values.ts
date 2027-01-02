@@ -9,6 +9,7 @@ import type { DocumentMeta, Measurement, Medication, Person, Target } from '../.
 import { Report, Series, reportsOf, seriesOf, trend } from '../../core/summary';
 import { rangeBar, sparkline, trendChart } from '../charts';
 import { h, icon, parseNumber } from '../dom';
+import { healthPage } from './health';
 import { addDocument, docRow } from './records';
 import { store } from '../store';
 import {
@@ -23,6 +24,7 @@ export function addValuesMenu(personId: string) {
     { label: 'Laborbefund eintragen', icon: 'drop', run: () => navigate(reportForm({ personId })) },
     { label: 'Befund aus Foto / Text übernehmen', icon: 'text', run: () => navigate(reportForm({ personId, showPaste: true })) },
     { label: 'Blutdruck, Puls, Gewicht', icon: 'heart', run: () => navigate(vitalsForm(personId)) },
+    { label: 'Aus Apple Health oder Withings', icon: 'download', run: () => { store.select(personId); navigate(healthPage()); } },
   ]);
 }
 
@@ -94,7 +96,9 @@ function reportRow(r: Report, p: Person): HTMLElement {
 
 // ---------- Ein Wert im Verlauf ----------
 
-export const analytePage = (personId: string, analyteId: string): Page => ({
+const LIST_MAX = 50;
+
+export const analytePage = (personId: string, analyteId: string, showAll = false): Page => ({
   id: 'analyte-' + analyteId, title: analyte(analyteId)?.short ?? analyte(analyteId)?.name ?? analyteId.replace(/^custom:/, ''),
   render() {
     const p = store.person(personId);
@@ -121,20 +125,20 @@ export const analytePage = (personId: string, analyteId: string): Page => ({
       tr ? h('div', { class: `banner ${tr.worsening ? 'warn' : 'info'}` }, icon('trendUp', 'icon big'),
         h('p', { class: 'sub' }, `${tr.text}. ${tr.worsening === true ? (e.level === 'ok' ? 'Noch im Normbereich, aber die Richtung ist ungünstig – beim nächsten Arztbesuch ansprechen.' : 'Die Entwicklung geht in die ungünstige Richtung – ärztlich besprechen.') : tr.worsening === false ? 'Die Entwicklung geht in eine günstige Richtung.' : ''}`)) : null,
       s.points.length > 1 ? card(h('div', { class: 'card-title' }, 'Verlauf'), trendChart(s.points, p, dec, { meds, target: e.target?.range ?? null })) : null,
-      e.value !== null && (!a || !a.vital || ['bp_sys', 'bp_dia', 'weight', 'pulse', 'waist'].includes(analyteId)) ? section(null,
+      e.value !== null && (!a || !a.vital || ['bp_sys', 'bp_dia', 'weight', 'pulse', 'waist', 'bodyfat', 'muscle'].includes(analyteId)) ? section(null,
         navRow([icon('target', 'icon accent'), h('div', { class: 'grow' }, h('div', { class: 'row-title' }, target ? 'Persönlichen Zielwert ändern' : 'Persönlichen Zielwert festlegen'),
           h('div', { class: 'caption' }, target ? `Ziel ${formatTarget(target, dec)} ${e.unit}${target.note ? ' · ' + target.note : ''}` : 'Z. B. ein strengeres LDL-Ziel, wenn die Ärztin oder der Arzt es so festgelegt hat'))], () => navigate(targetForm(p.id, analyteId)))) : null,
       a ? card(h('div', { class: 'card-title' }, 'Was bedeutet der Wert?'), h('p', { class: 'sub' }, a.about),
         a.high && e.direction !== 'high' ? h('p', { class: 'note' }, h('strong', null, 'Zu hoch: '), a.high) : null,
         a.low && e.direction !== 'low' ? h('p', { class: 'note' }, h('strong', null, 'Zu niedrig: '), a.low) : null) : null,
-      section(`Alle Messungen (${s.points.length})`, ...[...s.points].reverse().map((m) => {
+      section(`Alle Messungen (${s.points.length})`, ...[...s.points].reverse().slice(0, showAll ? undefined : LIST_MAX).map((m) => {
         const ev = evaluate(m, p);
         return navRow([h('div', { class: 'grow' }, h('div', { class: 'row-title' }, formatDE(m.date)), h('div', { class: 'caption' }, ev.label + (m.source ? ' · ' + m.source : ''))),
           h('div', { class: `value ${ev.level}` }, valueText(m, ev))], () => {
           if (m.analyteId === 'bmi') { alert('Der BMI wird aus Gewicht und Körpergröße berechnet. Bitte das Gewicht bearbeiten.'); return; }
           navigate(measurementForm(m));
         });
-      })),
+      }), !showAll && s.points.length > LIST_MAX ? h('button', { class: 'row link', onclick: () => { showAll = true; refresh(); } }, `Alle ${s.points.length} Messungen zeigen`) : null),
       a?.vital ? h('button', { class: 'secondary', onclick: () => navigate(vitalsForm(personId)) }, icon('plus'), ' Neue Messung') : null);
   },
 });
